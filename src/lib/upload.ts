@@ -8,7 +8,7 @@
 
 import { ApiError, authToken } from './apiClient'
 import type { PublicFile } from './apiTypes'
-import type { Extraction } from './pdfClient'
+import type { Extraction, PageImage } from './pdfClient'
 
 export interface UploadOptions {
   file: File
@@ -16,6 +16,33 @@ export interface UploadOptions {
   extraction?: Extraction | null
   onProgress?: (fraction: number) => void
   signal?: AbortSignal
+}
+
+export interface UploadPageImagesOptions {
+  fileId: string
+  pageImages: PageImage[]
+  signal?: AbortSignal
+}
+
+export async function uploadPageImages(opts: UploadPageImagesOptions): Promise<void> {
+  if (!opts.pageImages || opts.pageImages.length === 0) return
+  try {
+    const token = await authToken()
+    const res = await fetch(`/api/files/${opts.fileId}/pages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ pages: opts.pageImages }),
+      signal: opts.signal,
+    })
+    if (!res.ok) {
+      console.warn('[upload] Uploading page images returned status %d', res.status)
+    }
+  } catch (err) {
+    console.warn('[upload] Failed to upload page images: %s', err)
+  }
 }
 
 export async function uploadFile(opts: UploadOptions): Promise<PublicFile> {

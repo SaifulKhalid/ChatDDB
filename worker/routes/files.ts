@@ -29,12 +29,19 @@ import {
   checkSize,
   detectType,
   formatBytes,
+  pageManifestKey,
   r2Key,
   sanitiseFilename,
   SNIFF_BYTES,
   textKey,
 } from '../lib/files/detect.ts'
-import { parseClientExtraction, storeExtraction } from '../lib/files/pdf-client.ts'
+import {
+  loadPageImagesManifest,
+  parseClientExtraction,
+  storeExtraction,
+  storePageImages,
+  type PageImageInput,
+} from '../lib/files/pdf-client.ts'
 import { extractWithUnpdf, isWorkerExtractionAvailable } from '../lib/files/pdf-worker.ts'
 import { hmacSign, hmacVerify, newId, sha256Hex } from '../lib/hash.ts'
 import type { AuthedContext, RequestContext } from '../auth/middleware.ts'
@@ -273,7 +280,14 @@ export async function deleteFile(ctx: AuthedContext, id: string): Promise<Respon
   if (!row) throw notFound('That file does not exist.', 'file_not_found')
 
   const bucket = requireBucket(ctx.env.FILES)
-  const keys = [row.r2_key, ...(row.extracted_text_key ? [row.extracted_text_key] : [])]
+  const manifest = await loadPageImagesManifest(bucket, row.r2_key)
+  const pageKeys = (manifest ?? []).map((p) => p.key)
+  const keys = [
+    row.r2_key,
+    ...(row.extracted_text_key ? [row.extracted_text_key] : []),
+    pageManifestKey(row.r2_key),
+    ...pageKeys,
+  ]
   try {
     await bucket.delete(keys)
   } catch (err) {
@@ -292,6 +306,28 @@ export async function deleteFile(ctx: AuthedContext, id: string): Promise<Respon
     }),
   )
   return json({ ok: true }, 200, ctx.request, ctx.env)
+}
+
+/** Stores pre-rendered page images for an uploaded PDF. */
+export async function postPageImages(ctx: AuthedContext, id: string): Promise<Response> {
+  const row = await filesDb.getOwned(ctx.db, id, ctx.user.id)
+  if (!row) throw notFound('That file does not exist.', 'file_not_found')
+  if (row.file_type !== 'pdf') throw badRequest('Only PDF files support page images.', 'invalid_file_type')
+
+  let body: { pages?: PageImageInput[] } | null = null
+  try {
+    body = (await ctx.request.json()) as { pages?: PageImageInput[] }
+  } catch {
+    throw badRequest('Request body must be JSON.', 'invalid_json')
+  }
+
+  if (!body || !Array.isArray(body.pages)) {
+    throw badRequest('`pages` must be an array.', 'invalid_pages')
+  }
+
+  const bucket = requireBucket(ctx.env.FILES)
+  const stored = await storePageImages(bucket, row.r2_key, body.pages)
+  return json({ ok: true, stored: stored.length, pages: stored.map((p) => p.page) }, 200, ctx.request, ctx.env)
 }
 
 // ---------------------------------------------------------------------------

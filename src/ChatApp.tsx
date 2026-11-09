@@ -9,7 +9,7 @@ import { type ChatRequest, streamChat, generateImage, listSessions, getTranscrip
 import { loadConversations, localHistoryImported, markLocalHistoryImported, loadModelChoice, saveModelChoice } from './lib/storage'
 import type { PublicFile, SessionSummary, TranscriptMessage } from './lib/apiTypes'
 import { prepareImage } from './lib/image'
-import { uploadFile } from './lib/upload'
+import { uploadFile, uploadPageImages } from './lib/upload'
 import type { PendingAttachment } from './components/AttachmentChip'
 import { Sidebar } from './components/Sidebar'
 import { ChatArea } from './components/ChatArea'
@@ -583,17 +583,32 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
         const prepared = isPdf ? file : await prepareImage(file, quota?.maxImageBytes ?? 10_485_760)
         // pdf.js is ~40% of the bundle and only a PDF upload needs it, so the
         // module is fetched on first use rather than on page load.
-        const extraction = isPdf ? await (await import('./lib/pdfClient')).extractPdfText(prepared) : null
+        const pdfClient = isPdf ? await import('./lib/pdfClient') : null
+        const extraction = pdfClient
+          ? await pdfClient.extractPdfText(prepared, {
+              signal: controller.signal,
+              onProgress: (p) => updateAttachment(localId, { progress: p.fraction, statusText: p.statusText }),
+            })
+          : null
 
-        updateAttachment(localId, { status: 'uploading' })
+        updateAttachment(localId, { status: 'uploading', statusText: 'Uploading...' })
         const remote = await uploadFile({
           file: prepared,
           sessionId: latest.current.activeId ?? undefined,
-          extraction,
+          extraction: extraction ? { text: extraction.text, pages: extraction.pages } : null,
           signal: controller.signal,
-          onProgress: (f) => updateAttachment(localId, { progress: f }),
+          onProgress: (f) => updateAttachment(localId, { progress: f, statusText: `${Math.round(f * 100)}%` }),
         })
-        updateAttachment(localId, { status: 'done', progress: 1, remote })
+
+        if (isPdf && extraction?.pageImages && extraction.pageImages.length > 0) {
+          await uploadPageImages({
+            fileId: remote.id,
+            pageImages: extraction.pageImages,
+            signal: controller.signal,
+          })
+        }
+
+        updateAttachment(localId, { status: 'done', progress: 1, remote, statusText: undefined })
       } catch (err) {
         updateAttachment(localId, { status: 'failed', error: errorText(err) })
       }

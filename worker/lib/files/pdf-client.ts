@@ -27,7 +27,7 @@
 
 import { badRequest } from '../http.ts'
 import type { ExtractionResult } from '../../db/files.ts'
-import { textKey } from './detect.ts'
+import { pageImageKey, pageManifestKey, textKey } from './detect.ts'
 
 /** Preview kept in D1 so the admin file list needs no R2 read. */
 export const PREVIEW_CHARS = 2_000
@@ -40,9 +40,21 @@ export const PREVIEW_CHARS = 2_000
  */
 export const MAX_CLIENT_TEXT_CHARS = 2_000_000
 
+export interface PageImageInput {
+  page: number
+  dataUrl: string
+}
+
+export interface StoredPageImage {
+  page: number
+  key: string
+  bytes: number
+}
+
 export interface ClientExtraction {
   text: string
   pages?: number
+  pageImages?: PageImageInput[]
 }
 
 /**
@@ -66,7 +78,7 @@ export function parseClientExtraction(raw: string | null): ClientExtraction | nu
     throw badRequest('The `extraction` field must be a JSON object.', 'invalid_extraction')
   }
 
-  const { text, pages } = parsed as { text?: unknown; pages?: unknown }
+  const { text, pages, pageImages } = parsed as { text?: unknown; pages?: unknown; pageImages?: unknown }
   if (typeof text !== 'string') {
     throw badRequest('`extraction.text` must be a string.', 'invalid_extraction')
   }
@@ -77,9 +89,26 @@ export function parseClientExtraction(raw: string | null): ClientExtraction | nu
     )
   }
 
+  let validImages: PageImageInput[] | undefined
+  if (Array.isArray(pageImages)) {
+    validImages = []
+    for (const item of pageImages.slice(0, 20)) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof item.page === 'number' &&
+        typeof item.dataUrl === 'string' &&
+        item.dataUrl.startsWith('data:image/')
+      ) {
+        validImages.push({ page: Math.floor(item.page), dataUrl: item.dataUrl })
+      }
+    }
+  }
+
   return {
     text: normaliseText(text),
     pages: typeof pages === 'number' && Number.isFinite(pages) && pages > 0 ? Math.floor(pages) : undefined,
+    pageImages: validImages,
   }
 }
 
@@ -126,6 +155,10 @@ export async function storeExtraction(
     customMetadata: { extractionSource: source },
   })
 
+  if (extraction.pageImages && extraction.pageImages.length > 0) {
+    await storePageImages(bucket, fileKey, extraction.pageImages)
+  }
+
   return {
     textKey: key,
     preview: extraction.text.slice(0, PREVIEW_CHARS),
@@ -134,6 +167,77 @@ export async function storeExtraction(
     source,
     status: 'done',
   }
+}
+
+/** Converts base64 data URL to Uint8Array. */
+export function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; mimeType: string } {
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/)
+  if (!match) throw new Error('Invalid data URL format')
+  const mimeType = match[1]
+  const binary = atob(match[2])
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return { bytes, mimeType }
+}
+
+/** Stores an array of rendered page images for a PDF in R2. */
+export async function storePageImages(
+  bucket: R2Bucket,
+  fileKey: string,
+  pages: PageImageInput[],
+): Promise<StoredPageImage[]> {
+  const stored: StoredPageImage[] = []
+  for (const p of pages) {
+    try {
+      const { bytes, mimeType } = dataUrlToBytes(p.dataUrl)
+      const key = pageImageKey(fileKey, p.page)
+      await bucket.put(key, bytes, {
+        httpMetadata: { contentType: mimeType || 'image/jpeg' },
+        customMetadata: { fileKey, page: String(p.page) },
+      })
+      stored.push({ page: p.page, key, bytes: bytes.length })
+    } catch (err) {
+      console.warn('[pdf-client] Failed to store page image %d: %s', p.page, err)
+    }
+  }
+
+  if (stored.length > 0) {
+    const manifestKey = pageManifestKey(fileKey)
+    await bucket.put(manifestKey, JSON.stringify(stored), {
+      httpMetadata: { contentType: 'application/json' },
+    })
+  }
+
+  return stored
+}
+
+/** Loads the stored pages manifest for a PDF file from R2. */
+export async function loadPageImagesManifest(bucket: R2Bucket, fileKey: string): Promise<StoredPageImage[] | null> {
+  const manifestKey = pageManifestKey(fileKey)
+  const obj = await bucket.get(manifestKey)
+  if (!obj) return null
+  try {
+    const text = await obj.text()
+    return JSON.parse(text) as StoredPageImage[]
+  } catch {
+    return null
+  }
+}
+
+/** Reads a stored page image out of R2 as a base64 data URL. */
+export async function loadPageImageDataUrl(bucket: R2Bucket, pageKey: string): Promise<string | null> {
+  const obj = await bucket.get(pageKey)
+  if (!obj) return null
+  const bytes = new Uint8Array(await obj.arrayBuffer())
+  const mime = obj.httpMetadata?.contentType || 'image/jpeg'
+  let binary = ''
+  const CHUNK = 0x8000
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK))
+  }
+  return `data:${mime};base64,${btoa(binary)}`
 }
 
 /** Reads previously extracted text back for prompt assembly. */

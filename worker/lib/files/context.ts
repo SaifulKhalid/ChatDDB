@@ -16,12 +16,17 @@
  */
 
 import type { FileRow } from '../../db/files.ts'
-import { loadExtractedText } from './pdf-client.ts'
+import { loadExtractedText, loadPageImageDataUrl, loadPageImagesManifest } from './pdf-client.ts'
 
 /** Target chunk size in characters. Roughly 250-400 tokens of prose. */
 const CHUNK_CHARS = 1_400
 /** Overlap between neighbours, so a sentence split across a seam survives. */
 const CHUNK_OVERLAP = 160
+
+/** Maximum number of page images attached per chat turn by default. */
+export const DEFAULT_MAX_PAGE_IMAGES = 6
+/** Hard byte cap on combined image attachments per turn (6 MB base64). */
+export const MAX_IMAGE_BYTES_PER_TURN = 6 * 1024 * 1024
 
 export interface Chunk {
   idx: number
@@ -195,6 +200,84 @@ export async function buildDocumentContext(
     ].join('\n'),
     unavailable,
   }
+}
+
+/**
+ * Extracts specific page numbers requested in the user prompt (e.g. "page 4", "p. 2", "slide 3").
+ */
+export function extractPageTargets(question: string): Set<number> {
+  const targets = new Set<number>()
+  const regex = /\b(?:page|p\.?|pg\.?|slide)\s*#?\s*(\d+)\b/gi
+  let match: RegExpExecArray | null
+  while ((match = regex.exec(question)) !== null) {
+    const num = Number.parseInt(match[1], 10)
+    if (Number.isFinite(num) && num > 0 && num <= 1000) {
+      targets.add(num)
+    }
+  }
+  return targets
+}
+
+export interface ImageContentPart {
+  type: 'image_url'
+  image_url: { url: string; detail?: 'auto' | 'low' | 'high' }
+}
+
+/**
+ * Loads stored page images for PDF attachments when a vision-capable model is used.
+ *
+ * Prioritizes:
+ * 1. Pages explicitly requested in the user's prompt (e.g. "page 5", "the chart on p.3")
+ * 2. The first K pages marked needsVisual in document order (capped at maxImages, default 6)
+ *
+ * Enforces a strict byte cap (MAX_IMAGE_BYTES_PER_TURN) across all loaded images.
+ */
+export async function buildPdfImageParts(
+  bucket: R2Bucket,
+  files: FileRow[],
+  question: string,
+  maxImages = DEFAULT_MAX_PAGE_IMAGES,
+): Promise<ImageContentPart[]> {
+  const pdfs = files.filter((f) => f.file_type === 'pdf')
+  if (pdfs.length === 0 || maxImages <= 0) return []
+
+  const targets = extractPageTargets(question)
+  const parts: ImageContentPart[] = []
+  let totalBytes = 0
+
+  for (const file of pdfs) {
+    const manifest = await loadPageImagesManifest(bucket, file.r2_key)
+    if (!manifest || manifest.length === 0) continue
+
+    // Partition into targeted pages and remaining pages
+    const requested = manifest.filter((p) => targets.has(p.page))
+    const others = manifest.filter((p) => !targets.has(p.page))
+
+    // Sort requested pages by page number, then others by page number
+    requested.sort((a, b) => a.page - b.page)
+    others.sort((a, b) => a.page - b.page)
+
+    const candidatePages = [...requested, ...others].slice(0, maxImages - parts.length)
+
+    for (const pageItem of candidatePages) {
+      if (parts.length >= maxImages) break
+      if (totalBytes + pageItem.bytes > MAX_IMAGE_BYTES_PER_TURN && parts.length > 0) {
+        // Stop if adding this image exceeds turn byte cap and we already have at least 1 image
+        break
+      }
+
+      const dataUrl = await loadPageImageDataUrl(bucket, pageItem.key)
+      if (dataUrl) {
+        parts.push({
+          type: 'image_url',
+          image_url: { url: dataUrl, detail: 'auto' },
+        })
+        totalBytes += pageItem.bytes
+      }
+    }
+  }
+
+  return parts
 }
 
 /**

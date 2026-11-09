@@ -47,7 +47,7 @@ import * as sessionsDb from '../db/sessions.ts'
 import * as filesDb from '../db/files.ts'
 import * as ratelimit from '../lib/ratelimit.ts'
 import * as suspicious from '../lib/suspicious.ts'
-import { buildDocumentContext, imageDataUrl } from '../lib/files/context.ts'
+import { buildDocumentContext, buildPdfImageParts, imageDataUrl } from '../lib/files/context.ts'
 import {
   routeChat,
   callUpstream,
@@ -666,7 +666,7 @@ async function prepareTurn(
     history,
     text,
     userText: content,
-    images: await imageParts(ctx, files),
+    images: await imageParts(ctx, files, content, model),
     userMessageId: inserted.id,
     promptChars: history.reduce((n, m) => n + m.content.length, 0) + text.length,
     promptHash,
@@ -715,7 +715,7 @@ async function prepareRegenerate(
     history: full,
     text,
     userText: userTurn.message_content,
-    images: await imageParts(ctx, files),
+    images: await imageParts(ctx, files, userTurn.message_content, model),
     userMessageId: null,
     promptChars: full.reduce((n, m) => n + m.content.length, 0) + text.length,
     promptHash: (await sha256Hex(userTurn.message_content)).slice(0, 16),
@@ -803,12 +803,17 @@ async function withDocuments(ctx: AuthedContext, files: FileRow[], content: stri
   return [text, ...notes, content].filter((part) => part.length > 0).join('\n\n')
 }
 
-async function imageParts(ctx: AuthedContext, files: FileRow[]): Promise<ContentPart[]> {
-  const images = files.filter((f) => f.file_type === 'image')
-  if (images.length === 0) return []
-
+async function imageParts(
+  ctx: AuthedContext,
+  files: FileRow[],
+  question = '',
+  model?: PublicModel,
+): Promise<ContentPart[]> {
   const bucket = requireBucket(ctx.env.FILES)
   const parts: ContentPart[] = []
+
+  // 1. Attached image files
+  const images = files.filter((f) => f.file_type === 'image')
   for (const file of images) {
     const url = await imageDataUrl(bucket, file)
     // A missing object means the row and R2 disagree. Skipping keeps the turn
@@ -816,6 +821,13 @@ async function imageParts(ctx: AuthedContext, files: FileRow[]): Promise<Content
     if (url) parts.push({ type: 'image_url', image_url: { url, detail: 'auto' } })
     else console.warn('[chatddb] image row %s has no object at %s', file.id, file.r2_key)
   }
+
+  // 2. Attached PDF page images (only for vision-capable models)
+  if (model?.capabilities.vision) {
+    const pdfParts = await buildPdfImageParts(bucket, files, question)
+    parts.push(...(pdfParts as ContentPart[]))
+  }
+
   return parts
 }
 

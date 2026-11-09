@@ -15,6 +15,7 @@ export interface PendingAttachment {
   file: File
   status: 'preparing' | 'uploading' | 'done' | 'failed'
   progress: number
+  statusText?: string
   error?: string
   remote?: PublicFile
   controller?: AbortController
@@ -46,9 +47,9 @@ export function AttachmentChip({
         <p className="truncate text-xs font-medium text-ink">
           {item.remote?.filename ?? item.file.name}
         </p>
-        <p className="text-[11px] text-ink-2">
-          {item.status === 'preparing' && 'Preparing…'}
-          {item.status === 'uploading' && `${Math.round(item.progress * 100)}%`}
+        <p className="text-[11px] text-ink-2 truncate max-w-[180px]">
+          {item.status === 'preparing' && (item.statusText ?? 'Preparing…')}
+          {item.status === 'uploading' && (item.statusText ?? `${Math.round(item.progress * 100)}%`)}
           {item.status === 'done' && subtitle(item.remote, item.file)}
           {item.status === 'failed' && (item.error ?? 'Upload failed')}
         </p>

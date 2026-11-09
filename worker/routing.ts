@@ -119,6 +119,16 @@ export function resolveApiKeys(env: WorkerEnv, providerKey: ProviderKey): string
 // Wire Format & Responses-API Normalization
 // ---------------------------------------------------------------------------
 
+export function stripImageParts(content: unknown): unknown {
+  if (typeof content === 'string' || content === null || content === undefined) return content
+  if (!Array.isArray(content)) return content
+  const textParts = content
+    .filter((part) => part && typeof part === 'object' && ('text' in part || (part as Record<string, unknown>).type === 'text' || (part as Record<string, unknown>).type === 'input_text'))
+    .map((part) => (part as Record<string, unknown>).text ?? '')
+    .filter(Boolean)
+  return textParts.join('\n\n')
+}
+
 export function toResponsesApiContent(content: unknown): unknown {
   if (typeof content === 'string' || content === null || content === undefined) return content
   if (!Array.isArray(content)) return content
@@ -350,14 +360,15 @@ export async function callUpstream(
     const inputItems: ChatMessage[] = []
 
     for (const msg of request.messages) {
+      const rawContent = target.vision ? msg.content : stripImageParts(msg.content)
       if (msg.role === 'system') {
-        if (typeof msg.content === 'string') {
-          systemParts.push(msg.content)
+        if (typeof rawContent === 'string') {
+          systemParts.push(rawContent)
         }
       } else {
         inputItems.push({
           ...msg,
-          content: toResponsesApiContent(msg.content) as any,
+          content: toResponsesApiContent(rawContent) as any,
         })
       }
     }
@@ -376,10 +387,13 @@ export async function callUpstream(
       }))
     }
   } else {
-    bodyObj.messages = request.messages.map((m) => ({
-      ...m,
-      content: toChatCompletionsContent(m.content) as any,
-    }))
+    bodyObj.messages = request.messages.map((m) => {
+      const rawContent = target.vision ? m.content : stripImageParts(m.content)
+      return {
+        ...m,
+        content: toChatCompletionsContent(rawContent) as any,
+      }
+    })
     if (request.tools && request.tools.length > 0) {
       bodyObj.tools = request.tools
       bodyObj.tool_choice = 'auto'

@@ -96,6 +96,7 @@ const ROUTES: Route[] = [
   { method: 'GET', pattern: '/api/files/:id', guard: 'user', handler: files.getFile },
   { method: 'DELETE', pattern: '/api/files/:id', guard: 'user', handler: files.deleteFile },
   { method: 'GET', pattern: '/api/files/:id/url', guard: 'user', handler: files.getFileUrl },
+  { method: 'POST', pattern: '/api/files/:id/pages', guard: 'user', handler: files.postPageImages },
 
   // ---- Admin --------------------------------------------------------------
   { method: 'GET', pattern: '/api/admin/stats', guard: 'admin', handler: admin.getStats },

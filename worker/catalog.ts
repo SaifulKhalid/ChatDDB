@@ -76,7 +76,7 @@ export const PROVIDERS: Record<ProviderKey, ProviderConfig> = {
 export const DEFAULT_TARGETS: ModelTarget[] = [
   { provider: 'agentrouter', upstreamModel: 'gpt-6.1-sol', vision: true },
   { provider: 'apinex', upstreamModel: 'gpt-6.1-sol', vision: true },
-  { provider: 'agentrouter', upstreamModel: 'gpt-5.6-sol', vision: false },
+  { provider: 'agentrouter', upstreamModel: 'gpt-5.6-sol', vision: true },
   { provider: 'apinex', upstreamModel: 'free/gpt-6-luna', vision: true },
   { provider: 'agentrouter', upstreamModel: 'gpt-6-astra', vision: false },
 ]

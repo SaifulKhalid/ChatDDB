@@ -19,6 +19,7 @@ shots/
 .env
 .dev.vars
 SECRETS.md
+*.traineddata
 
 # Wrangler build cache / local state
 .wrangler

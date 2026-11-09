@@ -167,6 +167,16 @@ export function textKey(fileKey: string): string {
   return `${fileKey}.txt`
 }
 
+/** R2 key for the PDF pages manifest JSON. */
+export function pageManifestKey(fileKey: string): string {
+  return `${fileKey}.pages.json`
+}
+
+/** R2 key for a rendered page JPEG of a PDF. */
+export function pageImageKey(fileKey: string, pageNumber: number): string {
+  return `${fileKey}.page_${pageNumber}.jpg`
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`

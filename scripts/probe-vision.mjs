@@ -140,42 +140,82 @@ const CASES = [
   },
 ]
 
-async function ask({ image, question }) {
+async function ask({ image, question, provider = 'agentrouter', model = MODEL }) {
+  const isAgentRouter = provider === 'agentrouter'
+  const isApinex = provider === 'apinex'
+  const apiKey = isApinex ? (process.env.APINEX_API_KEY || API_KEY) : API_KEY
+  const baseUrl = isApinex ? (process.env.APINEX_BASE_URL ?? 'https://api.apinex.bond/v1') : BASE_URL
+  const endpoint = isAgentRouter ? `${baseUrl}/responses` : `${baseUrl}/chat/completions`
   const url = `data:image/png;base64,${image.toString('base64')}`
-  const res = await fetch(`${BASE_URL}/chat/completions`, {
+
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+  }
+  if (isAgentRouter) {
+    headers['User-Agent'] = 'codex_cli_rs/0.40.0'
+  } else {
+    headers['User-Agent'] = 'claude-cli/2.1.158 (external, sdk-cli)'
+  }
+
+  const body = isAgentRouter
+    ? {
+        model,
+        max_output_tokens: 2000,
+        stream: false,
+        input: [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_image', image_url: url },
+              { type: 'input_text', text: question },
+            ],
+          },
+        ],
+      }
+    : {
+        model,
+        max_completion_tokens: 2000,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image_url', image_url: { url } },
+              { type: 'text', text: question },
+            ],
+          },
+        ],
+      }
+
+  const t0 = Date.now()
+  const res = await fetch(endpoint, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${API_KEY}`,
-      'Content-Type': 'application/json',
-      'User-Agent': 'claude-cli/2.1.158 (external, sdk-cli)',
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      // Generous, not tight: gpt-5.6-sol is a reasoning model, and a small cap
-      // gets spent on reasoning tokens leaving an empty `content` — which would
-      // look like a vision failure and is not one.
-      max_completion_tokens: 2000,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'image_url', image_url: { url } },
-            { type: 'text', text: question },
-          ],
-        },
-      ],
-    }),
+    headers,
+    body: JSON.stringify(body),
   })
+  const latency = Date.now() - t0
 
   if (!res.ok) {
     const text = await res.text()
-    // A 400 naming `image_url` is the gateway saying it will not carry the part.
-    const refused = res.status === 400 && text.toLowerCase().includes('image_url')
-    return { ok: false, refused, detail: `HTTP ${res.status} — ${text.slice(0, 200)}` }
+    const refused = res.status === 400 && text.toLowerCase().includes('image')
+    return { ok: false, refused, latency, detail: `HTTP ${res.status} — ${text.slice(0, 200)}` }
   }
 
-  const body = await res.json()
-  return { ok: true, answer: (body?.choices?.[0]?.message?.content ?? '').trim() }
+  const json = await res.json()
+  let answer = ''
+  if (isAgentRouter) {
+    for (const item of json?.output ?? []) {
+      if (item.type === 'message' && item.content) {
+        for (const c of item.content) {
+          if (c.type === 'output_text') answer += c.text
+        }
+      }
+    }
+  } else {
+    answer = json?.choices?.[0]?.message?.content ?? ''
+  }
+
+  return { ok: true, latency, answer: answer.trim() }
 }
 
 async function main() {
@@ -195,7 +235,56 @@ async function main() {
 
     const passed = testCase.expect.test(result.answer)
     if (!passed) failures++
-    console.log(`${passed ? 'PASS' : 'FAIL'}  ${testCase.name} -> "${result.answer.slice(0, 120)}"`)
+    console.log(`${passed ? 'PASS' : 'FAIL'}  ${testCase.name} (${result.latency}ms) -> "${result.answer.slice(0, 120)}"`)
+  }
+
+  // Multi-image test (3 images) with test JPEG
+  console.log('\n--- Probing multi-image (3 images) ---')
+  const logoPath = resolve(__dirname, '..', 'public', 'MotherCompanyLogo.jpg')
+  if (existsSync(logoPath)) {
+    const logoBase64 = readFileSync(logoPath).toString('base64')
+    const logoUrl = `data:image/jpeg;base64,${logoBase64}`
+    const t0 = Date.now()
+    const resMulti = await fetch(`${BASE_URL}/responses`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${API_KEY}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'codex_cli_rs/0.40.0',
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        max_output_tokens: 1000,
+        stream: false,
+        input: [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_image', image_url: logoUrl },
+              { type: 'input_image', image_url: logoUrl },
+              { type: 'input_image', image_url: logoUrl },
+              { type: 'input_text', text: 'How many images were sent and what text is visible in them?' },
+            ],
+          },
+        ],
+      }),
+    })
+    const latMulti = Date.now() - t0
+    if (resMulti.ok) {
+      const j = await resMulti.json()
+      let txt = ''
+      for (const item of j?.output ?? []) {
+        if (item.type === 'message') {
+          for (const c of item.content ?? []) {
+            if (c.type === 'output_text') txt += c.text
+          }
+        }
+      }
+      console.log(`PASS  3-image multi-part (${latMulti}ms) -> "${txt.trim().replace(/\n+/g, ' ').slice(0, 150)}"`)
+    } else {
+      console.log(`FAIL  3-image multi-part failed: HTTP ${resMulti.status}`)
+      failures++
+    }
   }
 
   if (failures > 0) {
