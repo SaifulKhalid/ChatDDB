@@ -8,6 +8,7 @@
 import type { ApiProviderRow } from '../db/aiRouting.ts'
 import type { AdapterRequest, ProviderAdapter, ProviderCredentials, TestResult } from './types.ts'
 import { ClassifiedUpstreamError, classifyHttpResponse, classifyNetworkError } from './errors.ts'
+import { fetchChatCompatible } from './responses.ts'
 
 export class OpenAICompatibleAdapter implements ProviderAdapter {
   async executeChat(
@@ -77,7 +78,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
 
       try {
-        const res = await fetch(url, {
+        const res = await fetchChatCompatible(url, {
           method: 'POST',
           headers,
           body: bodyString,
@@ -240,7 +241,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const startTime = Date.now()
 
     try {
-      const res = await fetch(url, {
+      const res = await fetchChatCompatible(url, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,

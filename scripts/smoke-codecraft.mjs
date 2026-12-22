@@ -6,10 +6,10 @@
  * Evaluates:
  *   1. CODECRAFT_API_KEY presence
  *   2. GET /v1/models network connectivity
- *   3. ChatGPT 5.6 (gpt-5.6-sol) minimal chat completion
+ *   3. ChatGPT minimal chat completion
  *   4. Gemini 3.7 (gemini-3.7-flash) minimal chat completion
  *   5. Claude 5 (claude-opus-5) minimal chat completion
- *   6. ChatGPT 5.6 SSE streaming
+ *   6. ChatGPT SSE streaming
  *
  * NEVER logs or prints:
  *   - CODECRAFT_API_KEY
@@ -51,6 +51,7 @@ const apiKey = rawKey
 const BASE_URL = (process.env.CODECRAFT_BASE_URL?.trim() || 'https://codecraftapi.com/v1').replace(/\/+$/, '')
 const CHAT_URL = `${BASE_URL}/chat/completions`
 const MODELS_URL = `${BASE_URL}/models`
+const CHATGPT_MODEL = 'deepseek-v4.1-flash'
 
 let passed = 0
 let failed = 0
@@ -112,14 +113,14 @@ async function main() {
     }
   }
 
-  // 3. ChatGPT 5.6 (gpt-5.6-sol)
+  // 3. ChatGPT
   const gptRes = await postChat({
-    model: 'gpt-5.6-sol',
+    model: CHATGPT_MODEL,
     messages: [{ role: 'user', content: 'Reply with exactly: CodeCraft ChatGPT works' }],
     max_tokens: 16,
     stream: false,
   })
-  report('3. ChatGPT 5.6 (gpt-5.6-sol) completion', gptRes.ok, `HTTP ${gptRes.status}`)
+  report(`3. ChatGPT (${CHATGPT_MODEL}) completion`, gptRes.ok, `HTTP ${gptRes.status}`)
 
   // 4. Gemini 3.7 (gemini-3.7-flash)
   const geminiRes = await postChat({
@@ -139,15 +140,15 @@ async function main() {
   })
   report('5. Claude 5 (claude-opus-5) completion', claudeRes.ok, `HTTP ${claudeRes.status}`)
 
-  // 6. ChatGPT 5.6 streaming
+  // 6. ChatGPT streaming
   const streamRes = await postChat({
-    model: 'gpt-5.6-sol',
+    model: CHATGPT_MODEL,
     messages: [{ role: 'user', content: 'Reply with exactly: CodeCraft stream works' }],
     max_tokens: 16,
     stream: true,
   })
   const streamOk = streamRes.ok && streamRes.text.includes('data:')
-  report('6. ChatGPT 5.6 SSE streaming', streamOk, `HTTP ${streamRes.status}`)
+  report('6. ChatGPT SSE streaming', streamOk, `HTTP ${streamRes.status}`)
 
   console.log(`\nResult: ${passed} passed, ${failed} failed.`)
 }

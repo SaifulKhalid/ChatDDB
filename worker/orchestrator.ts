@@ -99,6 +99,8 @@ export interface OrchestratedResult {
 
 const LEGACY_SERVICE_MAP: Record<string, string> = {
   // ChatGPT aliases
+  'deepseek-v4.1-flash': 'chatgpt',
+  'gpt-6.2-astra': 'chatgpt',
   'chatgpt-5.6': 'chatgpt',
   'gpt-5.6-sol': 'chatgpt',
   gpt: 'chatgpt',

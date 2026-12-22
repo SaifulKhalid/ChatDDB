@@ -7,9 +7,7 @@
  * cannot carry that: the Worker projects it through `toPublicCapabilities`, which
  * emits capability booleans only.
  *
- * `null` is Auto, and it is always the first option: it is the only choice that
- * lets the orchestrator pick a service *and* keep its priority failover, so it
- * stays the default rather than being buried under the named entries.
+ * The Auto option passes `null` so the orchestrator can pick a service for the message.
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'

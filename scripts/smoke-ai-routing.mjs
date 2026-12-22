@@ -39,6 +39,8 @@ async function test(label, fn) {
 
 // Strictly forbidden substrings in public responses
 const FORBIDDEN_STRINGS = [
+  'deepseek-v4.1-flash',
+  'gpt-6.2-astra',
   'gpt-5.6-sol',
   'gpt-5.5',
   'deepseek-v4-flash',

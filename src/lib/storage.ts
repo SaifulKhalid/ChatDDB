@@ -61,11 +61,12 @@ export function saveTheme(theme: Theme): void {
 }
 
 /**
- * The composer's service choice. `null` is Auto — let the server pick.
+ * The composer's service choice. A missing preference uses the catalogue default.
+ * The value `auto` lets the server choose a service per message.
  *
  * Stored as a service key rather than an index so that reordering the catalogue
  * cannot silently switch someone's choice, and read back through the live
- * `services` list: a key that has since left the catalogue falls back to Auto
+ * `services` list: a key that has since left the catalogue falls back to the default
  * instead of sending something the backend would answer with a 400.
  *
  * The storage key keeps its `chatddb.model` name: it is already in browsers, and

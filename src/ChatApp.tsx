@@ -20,25 +20,18 @@ import { navigate } from './lib/router'
 export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
   const { quota, services, isAdmin, imageGeneration } = useAuth()
 
-  // `null` is Auto: no `model` field on the request, so the Worker resolves its
-  // configured default *and* keeps its backup gateway. Naming a model instead
-  // pins the answer to that model — see `chainFor` in `worker/routes/chat.ts`.
-  const [model, setModel] = useState<string | null>(() => loadModelChoice())
+  const [modelChoice, setModelChoice] = useState(loadModelChoice)
+  const activeService =
+    services.find((s) => s.id === modelChoice) ?? services.find((s) => s.default) ?? services[0]
+  const model = modelChoice === 'auto' ? null : activeService?.id ?? null
 
-  // A stored id the catalogue no longer lists would earn a 400 on every send, so
-  // it decays to Auto. Runs once `services` arrives, since it starts out empty.
+  // Discard a saved service that has left the catalogue.
   useEffect(() => {
-    if (model !== null && services.length > 0 && !services.some((s) => s.id === model)) {
-      setModel(null)
+    if (modelChoice && modelChoice !== 'auto' && services.length > 0 && !services.some((s) => s.id === modelChoice)) {
+      setModelChoice(null)
       saveModelChoice(null)
     }
-  }, [model, services])
-
-  // What the composer gates attachments on. Auto has no single answer before the
-  // request is made, so it falls back to the entry the catalogue flags as the
-  // default — the service the Worker will in fact resolve.
-  const activeService =
-    services.find((s) => s.id === model) ?? services.find((s) => s.default) ?? services[0]
+  }, [modelChoice, services])
 
   // ---- 3.1 State shape ---------------------------------------------------
   const [conversations, setConversations] = useState<Conversation[]>([])
@@ -722,7 +715,11 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
           onToggleImageMode={() => setImageMode((v) => !v)}
           services={services}
           model={model}
-          onModelChange={(id) => { setModel(id); saveModelChoice(id) }}
+          onModelChange={(id) => {
+            const choice = id ?? 'auto'
+            setModelChoice(choice)
+            saveModelChoice(choice)
+          }}
         />
       </div>
     </div>

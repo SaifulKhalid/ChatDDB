@@ -41,6 +41,7 @@ The deployed Worker, D1 database, and R2 bucket use the `chatddb-f5` name.
 npm run build
 npm run lint
 npm run test:provider
+npm run test:responses
 npm run test:orchestration
 npm run smoke:svg-sanitizer
 npm run smoke:figure-gate
