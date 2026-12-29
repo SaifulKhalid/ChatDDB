@@ -25,7 +25,7 @@
  * Runs in plain Node with type stripping — no server, no credentials, no spend.
  */
 
-import { peekToolCalls } from '../worker/sse.ts'
+import { peekToolCalls, toClientStream } from '../worker/sse.ts'
 
 let passed = 0
 let failed = 0
@@ -42,6 +42,7 @@ function check(label, condition, detail = '') {
 
 const frame = (obj) => `data: ${JSON.stringify(obj)}\n\n`
 const content = (text) => frame({ choices: [{ delta: { content: text } }] })
+const reasoning = (text) => frame({ choices: [{ delta: { reasoning_content: text } }] })
 const finish = (reason) => frame({ choices: [{ delta: {}, finish_reason: reason }] })
 const DONE = 'data: [DONE]\n\n'
 
@@ -213,6 +214,93 @@ console.log('\n  8. a non-streamed JSON body with prose and a call')
   const peek = await peekToolCalls(res)
   check('verdict is tool', peek.kind === 'tool', peek.kind)
   if (peek.kind === 'tool') check('name intact', peek.calls[0]?.function.name === 'generate_image')
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n  9. thinking before a call does not spend the lookahead')
+// ---------------------------------------------------------------------------
+{
+  // The production bug this file gained a case for: `generate_image` was still
+  // in the stream, but the model had reasoned first. Those frames used to count
+  // as prose, so 8 KB or ~8 of them exhausted the budget, the call was dropped,
+  // and the reader was told "the model returned an empty response" while ~74
+  // completion tokens were spent on a call nobody ran.
+  const think = Array.from({ length: 200 }, (_, i) => reasoning(`step ${i}. `))
+  const args = JSON.stringify({ prompt: 'a photorealistic lunar disk' })
+  const { res } = sseResponse([...think, toolStart(), ...toolArgs(args), finish('tool_calls'), DONE])
+  const peek = await peekToolCalls(res)
+  check('verdict is tool despite the preamble', peek.kind === 'tool', peek.kind)
+  if (peek.kind === 'tool') {
+    check('the arguments survived it', peek.calls[0]?.function.arguments === args)
+  }
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n 10. reasoning ahead of prose is still prose')
+// ---------------------------------------------------------------------------
+{
+  // The fix must not turn a thinking turn into a tool turn: with no call in the
+  // stream, the verdict is text and the pump replays every byte, reasoning
+  // included, so its own "nothing to show" path sees the whole picture.
+  const { res, raw } = sseResponse([
+    ...Array.from({ length: 50 }, (_, i) => reasoning(`step ${i}. `)),
+    content('An index is like the index of a book.'),
+    finish('stop'),
+    DONE,
+  ])
+  const peek = await peekToolCalls(res)
+  check('verdict is text', peek.kind === 'text', peek.kind)
+  if (peek.kind === 'text') {
+    const replayed = await peek.res.text()
+    check('the reasoning is replayed too', replayed === raw, `${replayed.length} vs ${raw.length} chars`)
+  }
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n 11. the pump says which kind of empty it was')
+// ---------------------------------------------------------------------------
+{
+  // A lost call should not be reported as "the model said nothing": the model
+  // did say something, it asked for a tool, and the answer is that the attempt
+  // failed — not that the prompt was too vague.
+  const read = async (frames) => {
+    const { res } = sseResponse(frames)
+    const peek = await peekToolCalls(res)
+    if (peek.kind === 'tool') return null
+    let out = ''
+    let done
+    const finished = new Promise((r) => { done = r })
+    for await (const chunk of toClientStream(peek.res, done)) out += new TextDecoder().decode(chunk)
+    return { text: out, result: await finished }
+  }
+
+  // Same shape as case 7: a call with no `function.name`, so the peek drops it
+  // and the pump is the one that has to explain the turn.
+  const lostCall = await read([
+    frame({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '{"prompt":"late"}' } }] } }] }),
+    finish('tool_calls'),
+    DONE,
+  ])
+  check(
+    'a dropped call is reported as a failed attach',
+    /attach an image/i.test(String(lostCall?.result.error)),
+    String(lostCall?.result.error),
+  )
+  check('and the turn still counts as an error', lostCall?.result.finishReason === 'error', lostCall?.result.finishReason)
+
+  const thoughtOnly = await read([reasoning('thinking about it. '), reasoning('still thinking. '), finish('stop'), DONE])
+  check(
+    'reasoning with no answer says so',
+    /only its reasoning/i.test(String(thoughtOnly?.result.error)),
+    String(thoughtOnly?.result.error),
+  )
+
+  const nothing = await read([finish('stop'), DONE])
+  check(
+    'a genuinely empty turn keeps the original wording',
+    /empty response/i.test(String(nothing?.result.error)),
+    String(nothing?.result.error),
+  )
 }
 
 // ---------------------------------------------------------------------------

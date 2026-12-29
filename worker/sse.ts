@@ -229,6 +229,42 @@ function extractError(chunk: UpstreamChunk): string | null {
   return null
 }
 
+/**
+ * Did this chunk carry reasoning and nothing else?
+ *
+ * Only used to explain an empty completion: a turn that thought and then stopped
+ * is a different failure from one that answered with nothing, and the reader
+ * deserves to be told which.
+ */
+function hasReasoning(chunk: UpstreamChunk): boolean {
+  const delta = chunk.choices?.[0]?.delta
+  if (!delta) return false
+  for (const value of [delta.reasoning_content, delta.reasoning]) {
+    if (typeof value === 'string' ? value.length > 0 : value != null) return true
+  }
+  return false
+}
+
+/**
+ * What to say when a turn ends with nothing to show.
+ *
+ * Kept here rather than inline so both pumps phrase it the same way. The first
+ * case is the one worth knowing about: upstream finished with `tool_calls` and no
+ * content, which means the model asked for a tool after the peek had already
+ * committed the turn to prose and the call was dropped. It should no longer
+ * happen — a reasoning preamble does not spend the lookahead — but if it does,
+ * "empty response" is the wrong story to tell the user.
+ */
+function emptyCompletionMessage(finishReason: string | null, sawReasoning: boolean): string {
+  if (finishReason === 'tool_calls') {
+    return 'The model tried to attach an image but the reply came back empty. Try again.'
+  }
+  if (sawReasoning) {
+    return 'The model returned only its reasoning, not an answer. Try again or rephrase.'
+  }
+  return 'The model returned an empty response. Try again or rephrase the prompt.'
+}
+
 function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
@@ -264,6 +300,8 @@ async function pumpEventStream(
   const decoder = new TextDecoder()
   let buffer = ''
   let sawContent = false
+  /** Reasoning arrived but no visible text did. Only used to explain a dead turn. */
+  let sawReasoning = false
 
   const handleLine = async (line: string): Promise<boolean> => {
     // `:` comments are keep-alives; anything that is not a data field is noise.
@@ -288,6 +326,8 @@ async function pumpEventStream(
       await out.write(errorFrame(err, 'upstream_error'))
       return true
     }
+
+    if (hasReasoning(chunk)) sawReasoning = true
 
     // Usage often rides on a final choice-less chunk, so read it before bailing
     // out on "no content here".
@@ -333,7 +373,10 @@ async function pumpEventStream(
     }
     await drainGate(out, sink)
     if (!sawContent && sink.error === null) {
-      const message = 'The model returned an empty response. Try again or rephrase the prompt.'
+      const message = emptyCompletionMessage(sink.finishReason, sawReasoning)
+      if (sink.finishReason === 'tool_calls') {
+        console.error('[chatddb] upstream finished with tool_calls and no content; the call was dropped')
+      }
       sink.error = message
       sink.finishReason = 'error'
       await out.write(errorFrame(message, 'empty_completion'))
@@ -392,7 +435,7 @@ async function pumpJsonBody(
       await emit(text, out, sink)
       await drainGate(out, sink)
     } else {
-      const message = 'The model returned an empty response.'
+      const message = emptyCompletionMessage(sink.finishReason, hasReasoning(chunk))
       sink.error = message
       sink.finishReason = 'error'
       await out.write(errorFrame(message, 'empty_completion'))
@@ -571,6 +614,13 @@ export type PeekResult = PeekedToolCalls | PeekedText
  *    prose token by token, where waiting for a terminal frame would mean
  *    buffering the whole reply. It caps the added latency at that many frames.
  *
+ * Only frames the reader can see spend that budget. Reasoning, role
+ * announcements and usage blocks cost nothing, because none of them put a
+ * character on screen — and a reasoning model may think for a minute before it
+ * calls `generate_image`. Charging that minute to the budget is how the call was
+ * lost: the peek gave up mid-thought, handed a content-free stream to the pump,
+ * and the reader was told the model had answered with nothing.
+ *
  * The preamble itself is discarded when a call is found. Keeping it would mean
  * threading buffered bytes through `runToolLoop` and out the far side of a
  * second upstream request, and it is not worth it: the second round writes its
@@ -612,10 +662,14 @@ export async function peekToolCalls(res: Response): Promise<PeekResult> {
   let sawTool = false
   /** A content frame has been seen, so the lookahead below is running. */
   let sawText = false
-  /** Frames inspected since that content frame, against `LOOKAHEAD_FRAMES`. */
+  /** Content frames inspected since that first one, against `LOOKAHEAD_FRAMES`. */
   let looked = 0
   let totalBytes = 0
-  let firstByteTime: number | null = null
+  /** Bytes read since the first content frame: the latency the budget is about. */
+  let contentBytes = 0
+  /** When the first content frame landed. Null while the model is still thinking. */
+  let firstContentTime: number | null = null
+  const startedAt = performance.now()
 
   try {
     // Labelled because the budget and the terminal frame are both decided while
@@ -626,15 +680,20 @@ export async function peekToolCalls(res: Response): Promise<PeekResult> {
       if (next.done) break
       head.push(next.value)
       totalBytes += next.value.byteLength
-      if (firstByteTime === null) {
-        firstByteTime = performance.now()
-      }
+      if (sawText) contentBytes += next.value.byteLength
 
-      // Hard budget for peek (~8 KB or ~1.5s after first byte). On expiry, release the stream.
-      // Must never read to EOF for text.
+      // Reasoning and role frames cost the reader nothing, so they do not spend
+      // the budget — only a never-ending pre-content stream is capped, and
+      // generously. See the note on `MAX_PEEK_TOTAL_BYTES`.
       if (!sawTool) {
-        const elapsed = performance.now() - firstByteTime
-        if (totalBytes >= MAX_PEEK_BYTES || elapsed >= MAX_PEEK_TIME_MS) {
+        if (firstContentTime === null) {
+          if (totalBytes >= MAX_PEEK_TOTAL_BYTES || performance.now() - startedAt >= MAX_PEEK_TOTAL_MS) {
+            break scan
+          }
+        } else if (
+          contentBytes >= MAX_PEEK_BYTES ||
+          performance.now() - firstContentTime >= MAX_PEEK_TIME_MS
+        ) {
           break scan
         }
       }
@@ -662,7 +721,8 @@ export async function peekToolCalls(res: Response): Promise<PeekResult> {
           // delta — tells us nothing and does not start the clock.
           if (verdict !== 'text') continue
           sawText = true
-        } else if (++looked >= LOOKAHEAD_FRAMES) {
+          firstContentTime = performance.now()
+        } else if (verdict === 'text' && ++looked >= LOOKAHEAD_FRAMES) {
           break scan
         }
 
@@ -688,12 +748,30 @@ export async function peekToolCalls(res: Response): Promise<PeekResult> {
 
 /**
  * How far past the first content frame to keep looking for a tool call.
+ *
+ * Counted in content frames only. Reasoning, role and usage frames carry
+ * nothing the reader will ever see, so they neither start this budget nor spend
+ * it — see `inspectLine`.
  */
 const LOOKAHEAD_FRAMES = 16
-/** Maximum bytes buffered before releasing stream to client. */
+/** Maximum content bytes buffered before releasing stream to client. */
 const MAX_PEEK_BYTES = 8192
-/** Maximum milliseconds after first byte before releasing stream to client. */
+/** Maximum milliseconds of content buffered before releasing stream to client. */
 const MAX_PEEK_TIME_MS = 1500
+/**
+ * Backstop for a stream that has produced no content at all.
+ *
+ * A reasoning model can think for a minute before its first visible token, and
+ * the call it makes at the end of that thinking is exactly the one this peek
+ * exists to find. Charging that wait to the budget above cost image-intent turns
+ * outright: the peek gave up mid-thought, replayed the stream as prose, and the
+ * pump — which drops reasoning by design — found nothing to show, so the user
+ * read "the model returned an empty response" while the call went in the bin.
+ *
+ * These caps only exist so a wedged upstream cannot hold a request open forever.
+ */
+const MAX_PEEK_TOTAL_BYTES = 262_144
+const MAX_PEEK_TOTAL_MS = 120_000
 
 /**
  * Does this line end the completion?
@@ -744,8 +822,11 @@ function inspectLine(line: string, partials: Map<number, PartialToolCall>): 'too
     if (typeof content === 'string' && content.length > 0) return 'text'
   }
 
-  // Any non-empty payload that cannot be classified as a tool call counts as text (fail-open)
-  return 'text'
+  // Everything else is a frame with nothing in it for the reader: reasoning, a
+  // role or usage announcement, an empty delta. Reporting those as text is what
+  // let a thinking model burn the lookahead before its tool call arrived, so
+  // they report no signal at all and the budget above never starts.
+  return null
 }
 
 /** Folds one fragment into its slot. `arguments` concatenates; the rest wins once. */
