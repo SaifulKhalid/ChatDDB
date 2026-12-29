@@ -118,7 +118,15 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       try {
         const res = await listSessions(100)
         if (cancelled) return
-        setConversations(res.sessions.map(toConversation))
+        setConversations((prev) => {
+          // Merged, not replaced. A first message typed while this snapshot was
+          // in flight creates its session on the server, and the snapshot cannot
+          // contain it: replacing the list would erase the turn being watched.
+          const fromServer = res.sessions.map(toConversation)
+          const known = new Set(fromServer.map((c) => c.id))
+          const local = prev.filter((c) => !known.has(c.id))
+          return [...local, ...fromServer].sort((a, b) => b.updatedAt - a.updatedAt)
+        })
       } catch (err) {
         if (!cancelled) setError(errorText(err))
       } finally {
@@ -262,10 +270,6 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
     let raf: number | null = null
     let scheduled = false
 
-    // The session is named before the first token leaves the Worker, so the
-    // sidebar does not read "New chat" for the length of a long answer.
-    void refreshTitleIfPlaceholder(sid)
-
     const flush = () => {
       scheduled = false
       raf = null
@@ -295,6 +299,12 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
             : { sessionId: sid, content: input.content, attachments: input.attachments }),
         ...(chosenModel ? { service: chosenModel, model: chosenModel } : {}),
       }
+
+      // The session is named in the same batch as the message insert, before a
+      // single token leaves the Worker — but the session itself may be created
+      // by this very request, so wait for the stream to open. Polling from the
+      // click would spend its retries before the row exists and lose the race.
+      let titleAsked = false
 
       for await (const delta of streamChat(req, ctrl.signal, (meta) => {
         if (meta.messageId) {
@@ -344,6 +354,10 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
         // silently discard files the user had queued for their next message.
         if (input.kind === 'send') setPending([])
       })) {
+        if (!titleAsked) {
+          titleAsked = true
+          void refreshTitleIfPlaceholder(sid)
+        }
         acc += delta
         pendingAcc = acc
         scheduleFlush()
