@@ -23,6 +23,18 @@ ChatDDB is a React SPA plus a Cloudflare Worker API, deployed as one Worker
   In production they are Worker secrets, set with `npm run secret:wireseal`
   (or `npx wrangler secret put WIRESEAL_API_KEY --name chat`).
 
+## Sessions and titles
+
+- A session is named once, from the reader's own first line, in the same D1 batch
+  as the message insert (`claimTitleStmt`), so a first turn that fails is still
+  named. `retitleStmt` is for image-only sessions; nothing renames a chat that
+  already has an auto title, and `title_source = 'manual'` freezes it.
+- `worker/lib/titles.ts` is the only place that shapes a label (`sidebarTitle`,
+  `fileTitle`). It strips markdown and numbering but keeps course codes.
+- The client polls for the name when the *stream opens*, not on the click: a new
+  chat's row is created by the chat request itself, so polling earlier has
+  nothing to read. Production once sat on "New chat" for the whole answer.
+
 ## Admin panel
 
 - `src/components/admin/` holds the whole console: `AdminPanel` (shell, tabs,
