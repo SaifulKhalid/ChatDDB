@@ -16,7 +16,7 @@ import { bearerToken, verifyIdToken } from '../auth/verify.ts'
 import type { AuthedContext, RequestContext } from '../auth/middleware.ts'
 import { listVar } from '../env.ts'
 import { imageReady } from '../images.ts'
-import { MODELS } from '../catalog.ts'
+import { publicServices } from '../catalog.ts'
 
 /** UTC midnight for a timestamp -- the boundary all daily counters share. */
 export function dayStart(now = Date.now()): number {
@@ -256,18 +256,6 @@ export async function getMe(ctx: AuthedContext): Promise<Response> {
    */
   const imageUsedToday = await ratelimit.peek(ctx.db, `user:${ctx.user.id}`, 'image', 'day')
 
-  const defaultModel = MODELS.find((m) => m.default) ?? MODELS[0]
-  const publicServices = MODELS.map((m) => ({
-    id: m.key,
-    name: m.name,
-    description: m.description,
-    vision: m.capabilities.vision,
-    documents: m.capabilities.documents,
-    reasoning: m.capabilities.reasoning,
-    tools: m.capabilities.tools,
-    default: m.key === defaultModel.key,
-  }))
-
   return json(
     {
       user: users.toPublicUser(ctx.user),
@@ -288,7 +276,7 @@ export async function getMe(ctx: AuthedContext): Promise<Response> {
             ? Math.max(0, ctx.policy.rateImagePerDay - imageUsedToday)
             : null,
       },
-      services: publicServices,
+      services: publicServices(),
       pdfExtractMode: ctx.policy.pdfExtractMode,
       /**
        * Whether `POST /api/images` can serve. The composer hides its image

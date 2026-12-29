@@ -4,41 +4,17 @@
  */
 
 import { json } from '../lib/http.ts'
-import { MODELS } from '../catalog.ts'
+import { MODELS, publicServices } from '../catalog.ts'
 import type { RequestContext } from '../auth/middleware.ts'
 
-export interface PublicAiService {
-  id: string
-  name: string
-  description: string | null
-  vision: boolean
-  documents: boolean
-  reasoning: boolean
-  tools: boolean
-  default: boolean
-  /** 'autopilot' | 'chatgpt' | 'deepseek' on the three one-tap entries. */
-  headline?: 'autopilot' | 'chatgpt' | 'deepseek'
-}
+export type { PublicAiService } from '../catalog.ts'
 
 /**
  * `GET /api/ai-services` — Canonical public service-discovery endpoint.
  * Cached for 5 minutes (Cache-Control: public, max-age=300).
  */
 export async function getAiServices(ctx: RequestContext): Promise<Response> {
-  const defaultModel = MODELS.find((m) => m.default) ?? MODELS[0]
-  const publicServices: PublicAiService[] = MODELS.map((m) => ({
-    id: m.key,
-    name: m.name,
-    description: m.description,
-    vision: m.capabilities.vision,
-    documents: m.capabilities.documents,
-    reasoning: m.capabilities.reasoning,
-    tools: m.capabilities.tools,
-    default: m.key === defaultModel.key,
-    ...(m.headline ? { headline: m.headline } : {}),
-  }))
-
-  const res = json({ services: publicServices }, 200, ctx.request, ctx.env)
+  const res = json({ services: publicServices() }, 200, ctx.request, ctx.env)
   res.headers.set('Cache-Control', 'public, max-age=300')
   return res
 }

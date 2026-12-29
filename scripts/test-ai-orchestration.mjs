@@ -11,7 +11,7 @@
 
 import { strict as assert } from 'assert'
 import { classifyHttpResponse, classifyNetworkError } from '../worker/adapters/errors.ts'
-import { MODELS, PROVIDERS, publicNameForServed, resolveModel } from '../worker/catalog.ts'
+import { MODELS, PROVIDERS, publicNameForServed, publicServices, resolveModel } from '../worker/catalog.ts'
 import { getCircuitBreakerStatus } from '../worker/routing.ts'
 import { toPublicModelKey } from '../worker/db/messages.ts'
 
@@ -140,6 +140,21 @@ test('catalog: every model targets Wireseal with a live id', () => {
 test('catalog: exactly three headline entries, in composer order', () => {
   const headlines = MODELS.filter((m) => m.headline).map((m) => m.headline)
   assert.deepEqual(headlines, ['autopilot', 'chatgpt', 'deepseek'])
+})
+
+test('catalog: the client projection carries the headline picks and one default', () => {
+  const served = publicServices()
+  assert.equal(served.length, MODELS.length)
+  assert.deepEqual(
+    served.filter((s) => s.headline).map((s) => s.headline),
+    ['autopilot', 'chatgpt', 'deepseek'],
+    'the composer hides its quick picks unless all three arrive',
+  )
+  assert.deepEqual(served.filter((s) => s.default).map((s) => s.id), ['autopilot'])
+  for (const service of served) {
+    assert.ok(!JSON.stringify(service).includes('wireseal/'), 'no upstream ids in the projection')
+    assert.ok(!('targets' in service), 'no routing table in the projection')
+  }
 })
 
 test('catalog: vision capability matches every target of that model', () => {

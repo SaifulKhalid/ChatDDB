@@ -259,6 +259,40 @@ export const MODELS: PublicModel[] = [
   },
 ]
 
+/** The catalogue as the browser sees it. Carries no upstream ids or keys. */
+export interface PublicAiService {
+  id: string
+  name: string
+  description: string | null
+  vision: boolean
+  documents: boolean
+  reasoning: boolean
+  tools: boolean
+  default: boolean
+  headline?: HeadlineKey
+}
+
+/**
+ * The one projection of `MODELS` served to clients.
+ *
+ * `/api/ai-services` and `/api/me` both call this: they drifted once, and the
+ * composer's headline picks vanished on the endpoint the app actually reads.
+ */
+export function publicServices(): PublicAiService[] {
+  const defaultKey = (MODELS.find((m) => m.default) ?? MODELS[0]).key
+  return MODELS.map((m) => ({
+    id: m.key,
+    name: m.name,
+    description: m.description,
+    vision: m.capabilities.vision,
+    documents: m.capabilities.documents,
+    reasoning: m.capabilities.reasoning,
+    tools: m.capabilities.tools,
+    default: m.key === defaultKey,
+    ...(m.headline ? { headline: m.headline } : {}),
+  }))
+}
+
 /**
  * Resolves a model key or alias to a PublicModel.
  * Zero database lookup. Unknown keys fall back to the default entry.
