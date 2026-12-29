@@ -142,7 +142,7 @@ function makeEnv(db, r2, overrides = {}) {
     FIREBASE_PROJECT_ID: 'test-project',
     ADMIN_EMAILS: 'admin@example.com',
     IP_HASH_SALT: 'test-salt-12345',
-    AGENTROUTER_API_KEY: 'mock-agentrouter-key',
+    WIRESEAL_API_KEY: 'mock-wireseal-key',
     RATE_GUEST_CREATE_PER_DAY: '5',
     RATE_GUEST_CREATE_PER_MIN: '3',
     RATE_GUEST_CHAT_PER_DAY: '50',
@@ -201,10 +201,11 @@ async function main() {
   const originalFetch = globalThis.fetch
   globalThis.fetch = async (url, init) => {
     const urlStr = String(url)
-    if (urlStr.includes('agentrouter.org') || urlStr.includes('api.openai.com')) {
+    if (urlStr.includes('api.wireseal.dev') || urlStr.includes('api.openai.com')) {
       const sseBody = [
-        'data: {"type":"response.output_text.delta","delta":"Hello guest!"}\n\n',
-        'data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}\n\n',
+        'data: {"choices":[{"delta":{"content":"Hello guest!"},"finish_reason":null}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}\n\n',
+        'data: [DONE]\n\n',
       ].join('')
 
       return new Response(sseBody, {

@@ -731,6 +731,9 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
           onRegenerate={() => void runTurn({ kind: 'regenerate' })}
           onEditMessage={(id, content) => void runTurn({ kind: 'edit', content, replaceFromMessageId: id })}
           onSuggestion={(text) => void runTurn({ kind: 'send', content: text })}
+          services={services}
+          model={model}
+          onModelChange={(id) => { setModel(id); saveModelChoice(id) }}
         />
 
         <Composer

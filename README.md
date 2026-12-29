@@ -4,15 +4,30 @@ ChatDDB is a React chat application deployed with a Cloudflare Worker. It uses
 Firebase authentication, D1 for conversations and audit data, R2 for files, and
 Cloudflare Workers AI with Pollinations fallback for image generation.
 
-Text generation is managed by a high-performance two-provider architecture:
+Text generation runs through a single upstream with a multi-model catalogue:
 
 ```text
-browser request → static catalogue (worker/catalog.ts) → priority ladder (AgentRouter / ApiNex) → upstream model
+browser request → static catalogue (worker/catalog.ts) → Wireseal (api.wireseal.dev) → upstream model
 ```
 
-The system supports exactly two upstream providers:
-1. **AgentRouter**: Base `https://agentrouter.org/v1` via OpenAI Responses API (`/v1/responses`), with mandatory `codex_cli_rs/0.40.0` client User-Agent.
-2. **ApiNex**: Base `https://api.apinex.bond/v1` via standard OpenAI Chat Completions API (`/v1/chat/completions`).
+**Wireseal** is the only upstream: one OpenAI-compatible Chat Completions API
+(`https://api.wireseal.dev/v1/chat/completions`) that fronts every model in the
+catalogue. Adding a model means adding a row to `MODELS` in `worker/catalog.ts`;
+there is no second provider to configure.
+
+The chat bar lists every model. Three quick picks sit above the composer —
+**Autopilot**, **ChatGPT**, and **DeepSeek**:
+
+- **Autopilot** asks for `wireseal/never-stop`, letting Wireseal route the turn
+  and fail over to its own backup routes. The moment the first text arrives the
+  model is pinned for the rest of the turn, and a vision turn asks for
+  `wireseal/vision` from the start.
+- A named model is pinned: ChatDDB asks for that exact upstream id and refuses a
+  reply from any other model rather than show a silent swap.
+
+Every assistant message carries a badge naming the model that actually answered,
+taken from the `X-ChatDDB-Model` response header. That is a public service name
+(`ChatGPT`, `DeepSeek`, …) — never an upstream id.
 
 The public client receives clean model names and capability flags only (`/api/ai-services` and `/api/models` served with `Cache-Control: public, max-age=300`). Upstream model IDs, provider keys, and failure metrics remain server-side. Zero D1 database reads occur during model resolution or route selection. An in-memory circuit breaker per Worker isolate trips for 60 seconds after 3 consecutive failures and recovers automatically.
 
@@ -24,7 +39,7 @@ Copy-Item .dev.vars.example .dev.vars
 npm run dev:all
 ```
 
-Set `AGENTROUTER_API_KEY` and/or `APINEX_API_KEY` in `.dev.vars` (or pass via environment variables). Additional rotated keys may be configured via `_2` and `_3` suffixes (`AGENTROUTER_API_KEY_2`, `APINEX_API_KEY_2`). Secrets can also be provisioned with `npm run secret:agentrouter` and `npm run secret:apinex`. Apply D1 migrations before using a new deployment:
+Set `WIRESEAL_API_KEY` in `.dev.vars` (or pass it as an environment variable). Up to two more keys can be configured as `WIRESEAL_API_KEY_2` and `WIRESEAL_API_KEY_3`; they are rotated in order when a key answers 401 or 429. Provision them with `npm run secret:wireseal`. Keys come from https://wireseal.dev/keys. Apply D1 migrations before using a new deployment:
 
 ```bash
 npm run db:migrate
@@ -54,6 +69,8 @@ npm run smoke:failover
 npm run smoke:svg-sanitizer
 npm run smoke:figure-gate
 npm run smoke:sse-null
+npm run smoke:tool-peek
+npm run smoke:first-byte
 ```
 
 Some integration smoke tests require a local Worker, Firebase token, or live

@@ -43,7 +43,7 @@ function createTracedDb() {
         return { results: [{ id: 'rt-1', service_id: 'srv-chatgpt', provider_id: 'prov-1', upstream_model_id: 'gpt-5.6-sol', priority: 1, weight: 100, enabled: 1 }] }
       }
       if (sql.includes('FROM api_providers')) {
-        return { results: [{ id: 'prov-1', key: 'agentrouter', label: 'AgentRouter', adapter: 'openai', base_url: 'https://agentrouter.org/v1', credentials: '{}', enabled: 1 }] }
+        return { results: [{ id: 'prov-1', key: 'wireseal', label: 'Wireseal', adapter: 'openai', base_url: 'https://api.wireseal.dev/v1', credentials: '{}', enabled: 1 }] }
       }
       if (sql.includes('FROM route_health')) {
         return { results: [] }
@@ -74,7 +74,7 @@ function createTracedDb() {
 
 async function runTrace() {
   const { db, queries } = createTracedDb()
-  const env = { AGENTROUTER_API_KEY: 'test-key' }
+  const env = { WIRESEAL_API_KEY: 'test-key' }
 
   console.log('--- Tracing D1 Queries for POST /api/chat ---')
 

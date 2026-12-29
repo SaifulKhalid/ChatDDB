@@ -15,7 +15,7 @@ dist-ssr
 # Smoke-test artifacts
 shots/
 
-# Secrets (AgentRouter key etc.)
+# Secrets (Wireseal key etc.)
 .env
 .dev.vars
 SECRETS.md

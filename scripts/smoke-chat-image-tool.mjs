@@ -14,7 +14,7 @@
  * ## This one spends money, twice over
  *
  * Unlike the other smoke scripts, every case here runs a real completion through
- * AgentRouter, and case 1 also draws a real image on the account's shared
+ * Wireseal, and case 1 also draws a real image on the account's shared
  * Workers AI allowance (~58 neurons, about 0.6% of a day). Case 1 additionally
  * spends one of the user's `RATE_TOOL_IMAGE_PER_DAY` slots, which defaults to 5
  * — so a handful of runs in one day will start failing case 1 for real reasons.
@@ -35,8 +35,8 @@
  * The interesting case is not "draw me a cat" — that is a command, and any model
  * would route it. It is a user who has been talking about something and then asks
  * to *see* it, with no imperative verb and no mention of an image. That is what
- * `TOOL_USE_CLAUSE` is written for and what phase 1 of `scripts/probe-tool-calling.mjs`
- * measured at 5/5, so it is what is asserted here.
+ * `TOOL_USE_CLAUSE` is written for, and what the live tool-calling probe measured at
+ * 5/5, so it is what is asserted here.
  */
 
 import { execFileSync } from 'node:child_process'

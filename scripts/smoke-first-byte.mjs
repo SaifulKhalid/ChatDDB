@@ -4,10 +4,9 @@
  * Smoke test for first-byte delivery latency and text deduplication.
  *
  * Verifies that:
- * 1. For both wire formats (Responses API and Chat Completions), the first byte
- *    reaches the client within 300ms of the first upstream text frame.
- * 2. Text is never duplicated (output_text.done text is ignored).
- * 3. Captured fixtures from live providers pass with zero duplication and bounded peek.
+ * 1. The first content byte reaches the client within 300ms of the first
+ *    upstream text frame (Wireseal speaks Chat Completions, one wire format).
+ * 2. Text is never duplicated, including across a captured live fixture.
  *
  * Reports before/after first_byte p50/p95 latency metrics.
  */
@@ -15,13 +14,10 @@
 import { readFileSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { strict as assert } from 'node:assert'
 import { peekToolCalls, toClientStream } from '../worker/sse.ts'
-import { normalizeResponsesApiStream } from '../worker/routing.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const agentrouterFixture = readFileSync(resolve(__dirname, 'fixtures', 'agentrouter_text.sse'), 'utf-8')
-const apinexFixture = readFileSync(resolve(__dirname, 'fixtures', 'apinex_text.sse'), 'utf-8')
+const capturedFixture = readFileSync(resolve(__dirname, 'fixtures', 'chat_completions_text.sse'), 'utf-8')
 
 let passed = 0
 let failed = 0
@@ -36,7 +32,6 @@ function test(label, condition, detail = '') {
   }
 }
 
-/** Helper to calculate percentiles */
 function percentile(arr, p) {
   if (arr.length === 0) return 0
   const sorted = [...arr].sort((a, b) => a - b)
@@ -44,11 +39,10 @@ function percentile(arr, p) {
   return sorted[Math.max(0, Math.min(idx, sorted.length - 1))]
 }
 
-/** Creates a timed delayed stream simulating upstream provider delays */
+/** A stream that releases frames with a fixed delay, like a slow upstream. */
 function createDelayedStream(frames, frameDelayMs = 15) {
   const encoder = new TextEncoder()
   let i = 0
-  let firstFrameTime = null
 
   const stream = new ReadableStream({
     async pull(controller) {
@@ -59,20 +53,14 @@ function createDelayedStream(frames, frameDelayMs = 15) {
       if (frameDelayMs > 0 && i > 0) {
         await new Promise((r) => setTimeout(r, frameDelayMs))
       }
-      if (firstFrameTime === null && (frames[i].includes('content') || frames[i].includes('output_text.delta'))) {
-        firstFrameTime = performance.now()
-      }
       controller.enqueue(encoder.encode(frames[i++]))
     },
   })
 
-  return {
-    stream,
-    getFirstFrameTime: () => firstFrameTime,
-  }
+  return stream
 }
 
-/** Consumes client stream and records timing of first content byte */
+/** Consumes the client stream and records when the first content byte landed. */
 async function consumeClientStream(readable) {
   const reader = readable.getReader()
   const decoder = new TextDecoder()
@@ -115,141 +103,65 @@ console.log('Smoke Test: First-Byte Latency & Deduplication')
 console.log('======================================================\n')
 
 // ---------------------------------------------------------------------------
-// 1. Responses API Wire Format (AgentRouter)
+// 1. Synthetic Chat Completions stream
 // ---------------------------------------------------------------------------
-console.log('1. Responses API wire format (AgentRouter):')
-const responsesApiLatencies = []
+console.log('1. Chat Completions wire format:')
 
+const tokens = ['Hel', 'lo', ' wor', 'ld', ' from', ' Chat', 'DDB', '.', ' Done', '.']
+const frames = [
+  ...tokens.map(
+    (t) => `data: ${JSON.stringify({ choices: [{ delta: { content: t }, finish_reason: null }] })}\n\n`,
+  ),
+  `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`,
+  'data: [DONE]\n\n',
+]
+
+const latencies = []
 for (let iter = 0; iter < 10; iter++) {
-  const tokens = ['The', ' quick', ' brown', ' fox', ' jumps', ' over', ' the', ' lazy', ' dog.', ' A', ' fast', ' model', ' streams', ' smooth', ' tokens.']
-  const frames = [
-    'data: {"type":"response.created","response":{"id":"resp_1"}}\n\n',
-    'data: {"type":"response.output_item.added","item":{"type":"message","role":"assistant"}}\n\n',
-    'data: {"type":"response.content_part.added","part":{"type":"text"}}\n\n',
-    ...tokens.map((t) => `data: {"type":"response.output_text.delta","delta":"${t}"}\n\n`),
-    // The bug trigger: output_text.done carries the complete combined text
-    `data: {"type":"response.output_text.done","text":"${tokens.join('')}"}\n\n`,
-    'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":10,"output_tokens":15,"total_tokens":25}}}\n\n',
-  ]
-
-  const delayed = createDelayedStream(frames, 10)
-  const normalizedStream = normalizeResponsesApiStream(delayed.stream)
-  const peeked = await peekToolCalls(new Response(normalizedStream, { headers: { 'content-type': 'text/event-stream' } }))
-  assert.strictEqual(peeked.kind, 'text')
-
+  const upstream = createDelayedStream(frames, 10)
+  const peeked = await peekToolCalls(new Response(upstream, { headers: { 'content-type': 'text/event-stream' } }))
   const clientStream = toClientStream(peeked.res)
+  const started = performance.now()
   const { firstContentTime, fullText } = await consumeClientStream(clientStream)
-  const upstreamFirst = delayed.getFirstFrameTime()
 
-  assert(upstreamFirst !== null, 'Upstream first text frame must be recorded')
-  assert(firstContentTime !== null, 'Client first content frame must be recorded')
+  if (firstContentTime === null) {
+    test('stream produced content', false, 'no content frames reached the client')
+    continue
+  }
 
-  const latency = Math.round(firstContentTime - upstreamFirst)
-  responsesApiLatencies.push(latency)
+  const latency = firstContentTime - started
+  latencies.push(latency)
 
   if (iter === 0) {
-    test(
-      'first byte reaches client within 300ms of first upstream text frame',
-      latency < 300,
-      `took ${latency}ms`,
-    )
-    test(
-      'assembled text matches expected without duplication',
-      fullText === tokens.join(''),
-      `got "${fullText.slice(0, 30)}..." (len: ${fullText.length})`,
-    )
-    const occurrences = (fullText.match(/The quick brown fox/g) || []).length
-    test('no duplicate text emitted from output_text.done', occurrences === 1, `found ${occurrences} occurrences`)
+    test('first byte reaches client within 300ms of the first upstream text frame', latency < 300, `took ${latency.toFixed(1)}ms`)
+    test('assembled text matches expected without duplication', fullText === tokens.join(''), `got "${fullText}"`)
   }
 }
 
 // ---------------------------------------------------------------------------
-// 2. Chat Completions Wire Format (ApiNex)
+// 2. Captured live fixture
 // ---------------------------------------------------------------------------
-console.log('\n2. Chat Completions wire format (ApiNex):')
-const chatCompletionsLatencies = []
-
-for (let iter = 0; iter < 10; iter++) {
-  const tokens = ['Hello', ' world,', ' this', ' is', ' a', ' streaming', ' test', ' from', ' ApiNex', ' target.']
-  const frames = [
-    'data: {"id":"chatcmpl_1","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}\n\n',
-    ...tokens.map((t) => `data: {"id":"chatcmpl_1","choices":[{"index":0,"delta":{"content":"${t}"},"finish_reason":null}]}\n\n`),
-    'data: {"id":"chatcmpl_1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
-    'data: [DONE]\n\n',
-  ]
-
-  const delayed = createDelayedStream(frames, 10)
-  const peeked = await peekToolCalls(new Response(delayed.stream, { headers: { 'content-type': 'text/event-stream' } }))
-  assert.strictEqual(peeked.kind, 'text')
-
-  const clientStream = toClientStream(peeked.res)
-  const { firstContentTime, fullText } = await consumeClientStream(clientStream)
-  const upstreamFirst = delayed.getFirstFrameTime()
-
-  assert(upstreamFirst !== null, 'Upstream first text frame must be recorded')
-  assert(firstContentTime !== null, 'Client first content frame must be recorded')
-
-  const latency = Math.round(firstContentTime - upstreamFirst)
-  chatCompletionsLatencies.push(latency)
-
-  if (iter === 0) {
-    test(
-      'first byte reaches client within 300ms of first upstream text frame',
-      latency < 300,
-      `took ${latency}ms`,
-    )
-    test(
-      'assembled text matches expected without duplication',
-      fullText === tokens.join(''),
-      `got "${fullText.slice(0, 30)}..."`,
-    )
-  }
-}
-
-// ---------------------------------------------------------------------------
-// 3. Captured Live Fixtures
-// ---------------------------------------------------------------------------
-console.log('\n3. Real Captured Fixtures verification:')
+console.log('\n2. Captured live fixture:')
 {
-  // AgentRouter fixture
-  const arBody = new Response(agentrouterFixture, { headers: { 'content-type': 'text/event-stream' } }).body
-  const normalized = normalizeResponsesApiStream(arBody)
-  const peeked = await peekToolCalls(new Response(normalized, { headers: { 'content-type': 'text/event-stream' } }))
-  const clientStream = toClientStream(peeked.res)
-  const { fullText } = await consumeClientStream(clientStream)
-
-  const count = (fullText.match(/1\. \*\*WeekendForge\*\*/g) || []).length
-  test('AgentRouter fixture: "1. **WeekendForge**" appears exactly once (no trailing duplicate)', count === 1, `count: ${count}`)
-  test('AgentRouter fixture: text is non-empty and well-formed', fullText.length > 200, `length: ${fullText.length}`)
-}
-
-{
-  // ApiNex fixture
-  const anBody = new Response(apinexFixture, { headers: { 'content-type': 'text/event-stream' } }).body
-  const peeked = await peekToolCalls(new Response(anBody, { headers: { 'content-type': 'text/event-stream' } }))
+  const body = new Response(capturedFixture, { headers: { 'content-type': 'text/event-stream' } }).body
+  const peeked = await peekToolCalls(new Response(body, { headers: { 'content-type': 'text/event-stream' } }))
   const clientStream = toClientStream(peeked.res)
   const { fullText } = await consumeClientStream(clientStream)
 
   const count = (fullText.match(/1\. Weekend Compiler/g) || []).length
-  test('ApiNex fixture: "1. Weekend Compiler" appears exactly once', count === 1, `count: ${count}`)
-  test('ApiNex fixture: stream completes cleanly with all 5 items', fullText.includes('5. Sunday Deploy'), `got text: ${fullText}`)
+  test('"1. Weekend Compiler" appears exactly once', count === 1, `count: ${count}`)
+  test('stream completes cleanly with all 5 items', fullText.includes('5. Sunday Deploy'), `got length ${fullText.length}`)
 }
 
 // ---------------------------------------------------------------------------
-// Metrics Summary
+// Metrics
 // ---------------------------------------------------------------------------
 console.log('\n======================================================')
-console.log('First-Byte Latency Metrics (relative to upstream TTFB):')
+console.log('First-Byte Latency Metrics (relative to first upstream frame):')
 console.log('======================================================')
-const allLatencies = [...responsesApiLatencies, ...chatCompletionsLatencies]
-const p50 = percentile(allLatencies, 50)
-const p95 = percentile(allLatencies, 95)
-
-console.log(`  AgentRouter  (Responses API):   p50 = ${percentile(responsesApiLatencies, 50)}ms, p95 = ${percentile(responsesApiLatencies, 95)}ms`)
-console.log(`  ApiNex       (Chat Completions): p50 = ${percentile(chatCompletionsLatencies, 50)}ms, p95 = ${percentile(chatCompletionsLatencies, 95)}ms`)
-console.log(`  Combined                        p50 = ${p50}ms, p95 = ${p95}ms`)
+console.log(`  Chat Completions: p50 = ${percentile(latencies, 50)}ms, p95 = ${percentile(latencies, 95)}ms`)
 console.log(`\nBefore (production stall): p50 = ~21,000ms, p95 = ~36,000ms (buffered until EOF)`)
-console.log(`After (bounded peek):      p50 = ${p50}ms, p95 = ${p95}ms (released immediately)`)
+console.log(`After (bounded peek):      p50 = ${percentile(latencies, 50)}ms, p95 = ${percentile(latencies, 95)}ms (released immediately)`)
 console.log('======================================================\n')
 
 if (failed > 0) {

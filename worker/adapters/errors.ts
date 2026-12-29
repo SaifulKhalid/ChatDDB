@@ -47,13 +47,53 @@ export function classifyHttpResponse(
   providerLabel = 'provider',
   upstreamModelId = 'upstream-model',
   retryAfterHeader?: string | null,
+  errorCode?: string | null,
 ): ClassifiedError {
   const rawMsg = errorBody?.message || ''
   const errorType = errorBody?.type || ''
   const retryAfter = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : undefined
   const retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter! > 0 ? retryAfter : undefined
 
-  const internalDiagnostic = `[${providerLabel}] status=${status} model=${upstreamModelId} type=${errorType} message=${rawMsg}`
+  const internalDiagnostic = `[${providerLabel}] status=${status} model=${upstreamModelId} type=${errorType} code=${errorCode ?? ''} message=${rawMsg}`
+
+  // 0. Wireseal-specific codes, checked before the status table because several
+  // of them share a status with a different meaning. `user_credential_required`
+  // arrives as 401 but is not a credential problem with *our* key: the model the
+  // user picked has no connected pool on this deployment. Rotating keys wastes
+  // time and crossing to another model would answer under a name the user did
+  // not choose, so both are refused with an honest message.
+  if (errorCode === 'user_credential_required') {
+    return {
+      publicStatus: 503,
+      upstreamStatus: status,
+      category: 'model_unavailable',
+      crossable: false,
+      publicMessage: 'That model is not available right now. Choose another model and try again.',
+      internalDiagnostic,
+    }
+  }
+
+  if (errorCode === 'zdr_route_unavailable' || errorCode === 'zdr_online_conflict') {
+    return {
+      publicStatus: 503,
+      upstreamStatus: status,
+      category: 'privacy_unavailable',
+      crossable: false,
+      publicMessage: 'That request needs a private route, and none is available right now.',
+      internalDiagnostic,
+    }
+  }
+
+  if (errorCode === 'model_offline') {
+    return {
+      publicStatus: 503,
+      upstreamStatus: status,
+      category: 'model_unavailable',
+      crossable: true,
+      publicMessage: `${publicServiceName} is temporarily unavailable.`,
+      internalDiagnostic,
+    }
+  }
 
   // 1. Quota or balance exhaustion (often returned as 402 or 403 with balance keywords)
   // Crossable because a backup provider may have active balance

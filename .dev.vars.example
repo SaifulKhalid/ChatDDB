@@ -5,27 +5,24 @@
 # 3. Run `npm run dev:all`.
 #
 # For the deployed Worker, set them as real secrets instead:
-#   npx wrangler secret put AGENTROUTER_API_KEY
-#   npx wrangler secret put AGENTROUTER_API_KEY_2
-#   npx wrangler secret put AGENTROUTER_API_KEY_3
+#   npx wrangler secret put WIRESEAL_API_KEY
+#   npx wrangler secret put WIRESEAL_API_KEY_2
+#   npx wrangler secret put WIRESEAL_API_KEY_3
+#
+# Wireseal is the only upstream. Keys are tried in order and rotated on 429 and
+# on auth failures, so a second and third key are optional but useful.
+# Get one at https://wireseal.dev/keys
 
-AGENTROUTER_API_KEY=sk-replace-me
-# AGENTROUTER_API_KEY_2=sk-replace-me
-# AGENTROUTER_API_KEY_3=sk-replace-me
-
-# The ApiNex API text provider key (serves gpt-6.1-sol, free/gpt-6-luna).
-# Deployed:  npx wrangler secret put APINEX_API_KEY
-APINEX_API_KEY=sk-apx-replace-me
-# APINEX_API_KEY_2=sk-apx-replace-me
-# APINEX_API_KEY_3=sk-apx-replace-me
+WIRESEAL_API_KEY=wsl_live_replace_me
+# WIRESEAL_API_KEY_2=wsl_live_replace_me
+# WIRESEAL_API_KEY_3=wsl_live_replace_me
 
 # The backup image provider (optional). With this set, an exhausted Workers AI
 # allowance stops being visible: Pollinations draws the image instead.
 # Deployed:  npm run secret:pollinations
 # POLLINATIONS_API_KEY=pk-replace-me
 
-# Optional overrides — defaults live in the dynamic AI service/provider/route
-# records created by migrations/0007_ai_services_and_routing.sql.
+# Optional overrides — defaults live in `worker/catalog.ts`.
 # POLLINATIONS_MODEL=flux
 # POLLINATIONS_BASE_URL=https://gen.pollinations.ai
 # POLLINATIONS_ENABLED=true

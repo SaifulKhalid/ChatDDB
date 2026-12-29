@@ -32,7 +32,7 @@ export function AdminProviderHealth() {
         <div>
           <h2 className="text-lg font-semibold text-ink">AI Provider Health</h2>
           <p className="text-xs text-ink-2">
-            Two-provider architecture (AgentRouter &amp; ApiNex) with in-memory circuit breakers and pre-stream silent failover.
+            Single upstream (Wireseal) with per-model in-memory circuit breakers and pre-stream silent failover.
           </p>
         </div>
         <button
@@ -53,9 +53,9 @@ export function AdminProviderHealth() {
       )}
 
       {/* Providers Grid */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4">
         {data &&
-          (['agentrouter', 'apinex'] as const).map((key) => {
+          (['wireseal'] as const).map((key) => {
             const prov = data.providers[key]
             const circuits = Object.entries(data.circuits).filter(([k]) => k.startsWith(`${key}:`))
 
@@ -97,7 +97,7 @@ export function AdminProviderHealth() {
                     <div className="flex justify-between py-1 border-b border-line/50">
                       <span>Wire Protocol</span>
                       <span className="font-medium text-ink uppercase tracking-wider text-[11px]">
-                        {prov.protocol === 'responses' ? 'OpenAI Responses API' : 'Chat Completions API'}
+                        Chat Completions API
                       </span>
                     </div>
                     <div className="flex justify-between py-1">

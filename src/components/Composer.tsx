@@ -3,7 +3,9 @@ import { ArrowUp, ImagePlus, Paperclip, Square } from 'lucide-react'
 import type { PendingAttachment } from './AttachmentChip'
 import type { PublicAiService } from '../lib/apiTypes'
 import { AttachmentTray } from './AttachmentTray'
-import { ServicePicker } from './ServicePicker'
+
+/** The three one-tap choices above the input, in this order. */
+const QUICK_PICKS = ['autopilot', 'chatgpt', 'deepseek'] as const
 
 interface ComposerProps {
   disabled?: boolean
@@ -66,6 +68,13 @@ export function Composer({
   ]
     .filter(Boolean)
     .join(',')
+
+  // The three quick picks, only when the catalogue actually carries all three.
+  // A deployment that removes one gets the top dropdown alone rather than a gap.
+  const quickPicks = QUICK_PICKS.map((h) => services?.find((s) => s.headline === h)).filter(
+    (s): s is PublicAiService => Boolean(s),
+  )
+  const activeId = model ?? services?.find((s) => s.default)?.id ?? null
 
   // Auto-focus on mount and when streaming ends
   useEffect(() => {
@@ -163,6 +172,32 @@ export function Composer({
           }}
         />
 
+        {/* Quick picks: the three headline models, one tap each */}
+        {quickPicks.length === QUICK_PICKS.length && onModelChange && (
+          <div className="flex items-center gap-1 px-1.5 pt-1.5">
+            {quickPicks.map((p) => {
+              const active = activeId === p.id
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={disabled || streaming || imageMode}
+                  aria-pressed={active}
+                  onClick={() => onModelChange(p.id)}
+                  title={p.description ?? p.name}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
+                    active
+                      ? 'bg-ink text-surface'
+                      : 'text-ink-2 hover:bg-surface-3 hover:text-ink'
+                  }`}
+                >
+                  {p.name}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           value={text}
@@ -223,22 +258,8 @@ export function Composer({
             )}
           </div>
 
-          {/* Right: AI Service Picker + Send/Stop button */}
+          {/* Right: Send/Stop button */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {services && services.length > 1 && onModelChange && (
-              <ServicePicker
-                services={services}
-                value={model}
-                onChange={onModelChange}
-                disabled={disabled || imageMode}
-                disabledReason={
-                  imageMode
-                    ? 'Image mode does not use an AI service — switch back to chat to pick one.'
-                    : undefined
-                }
-              />
-            )}
-
             {streaming ? (
               <button
                 type="button"

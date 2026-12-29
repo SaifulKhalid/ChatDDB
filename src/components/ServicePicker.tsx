@@ -1,15 +1,12 @@
 /**
- * The composer's AI-service selector.
+ * The model dropdown.
  *
- * Renders the public catalogue from `/api/me` — service key, public name, and
- * the seeded one-line description. Nothing here knows which provider or upstream
- * model answers a given service, and the wire shape it consumes (`PublicAiService`)
- * cannot carry that: the Worker projects it through `toPublicCapabilities`, which
- * emits capability booleans only.
+ * Renders the public catalogue from `/api/me` — id, public name, one-line
+ * description. It knows nothing about which upstream model answers a given
+ * entry: `PublicAiService` cannot carry that.
  *
- * `null` is Auto, and it is always the first option: it is the only choice that
- * lets the orchestrator pick a service *and* keep its priority failover, so it
- * stays the default rather than being buried under the named entries.
+ * The catalogue's `default` entry (Autopilot) is selected when `value` is null,
+ * which is what the server does with a request that omits `service`.
  */
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
@@ -19,15 +16,18 @@ import type { PublicAiService } from '../lib/apiTypes'
 interface ServicePickerProps {
   services: PublicAiService[]
   value: string | null
-  onChange: (serviceId: string | null) => void
+  onChange: (serviceId: string) => void
   disabled?: boolean
   disabledReason?: string
+  /** Where the list opens from the trigger. The chat header uses `down`. */
+  placement?: 'up' | 'down'
 }
 
 interface Option {
-  id: string | null
+  id: string
   name: string
   title: string
+  isDefault: boolean
 }
 
 export function ServicePicker({
@@ -36,28 +36,23 @@ export function ServicePicker({
   onChange,
   disabled,
   disabledReason,
+  placement = 'down',
 }: ServicePickerProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const options: Option[] = [
-    {
-      id: null,
-      name: 'Auto',
-      title: 'Picks the best AI for your message.',
-    },
-    ...services.map((s) => ({
-      id: s.id,
-      name: s.name,
-      // The seeded description is written for this spot. `Always {name}.` is the
-      // fallback for a service an admin added without one.
-      title: s.description ?? `Always ${s.name}.`,
-    })),
-  ]
+  const options: Option[] = services.map((s) => ({
+    id: s.id,
+    name: s.name,
+    // The seeded description is written for this spot. `Always {name}.` is the
+    // fallback for a service added without one.
+    title: s.description ?? `Always ${s.name}.`,
+    isDefault: s.default,
+  }))
 
-  const selected = options.find((o) => o.id === value) ?? options[0]
-  const isAuto = selected.id === null
+  const selected =
+    options.find((o) => o.id === value) ?? options.find((o) => o.isDefault) ?? options[0]
 
   useEffect(() => {
     if (!open) return
@@ -75,6 +70,8 @@ export function ServicePicker({
     }
   }, [open])
 
+  if (!selected) return null
+
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
     if (disabled) return
     if (!open && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown')) {
@@ -83,7 +80,7 @@ export function ServicePicker({
       return
     }
     if (!open) return
-    const at = options.indexOf(selected)
+    const at = options.indexOf(selected!)
     const last = options.length - 1
     let next: number | null = null
     switch (e.key) {
@@ -119,8 +116,6 @@ export function ServicePicker({
     }
   }
 
-  if (services.length === 0) return null
-
   return (
     <div ref={rootRef} className="relative flex items-center">
       <button
@@ -132,13 +127,13 @@ export function ServicePicker({
         aria-expanded={open}
         title={disabled ? (disabledReason ?? selected.title) : selected.title}
         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 shrink-0 ${
-          isAuto
+          selected.isDefault
             ? 'border-accent/30 bg-accent/10 text-accent hover:bg-accent/15'
             : 'border-line bg-surface text-ink hover:bg-surface-3'
         }`}
       >
-        {isAuto && <Sparkles size={11} className="shrink-0" />}
-        <span className="max-w-[90px] truncate sm:max-w-none">{selected.name}</span>
+        {selected.isDefault && <Sparkles size={11} className="shrink-0" />}
+        <span className="max-w-[110px] truncate sm:max-w-none">{selected.name}</span>
         <ChevronDown
           size={11}
           className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
@@ -149,15 +144,17 @@ export function ServicePicker({
         <div
           ref={listRef}
           role="listbox"
-          aria-label="AI Service"
+          aria-label="AI model"
           onKeyDown={onKeyDown}
-          className="absolute bottom-full right-0 z-30 mb-2 w-max min-w-[220px] max-w-[calc(100vw-32px)] rounded-xl border border-line bg-surface py-1 shadow-xl"
+          className={`absolute right-0 z-30 max-h-[60vh] w-max min-w-[240px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-xl border border-line bg-surface py-1 shadow-xl ${
+            placement === 'up' ? 'bottom-full mb-2' : 'top-full mt-2'
+          }`}
         >
           {options.map((opt) => {
             const on = opt === selected
             return (
               <button
-                key={opt.id ?? 'auto'}
+                key={opt.id}
                 type="button"
                 data-opt
                 role="option"
@@ -182,9 +179,7 @@ export function ServicePicker({
                   <span className={`block text-xs font-semibold ${on ? 'text-accent' : 'text-ink'}`}>
                     {opt.name}
                   </span>
-                  <span className="block text-[11px] leading-snug text-ink-2">
-                    {opt.title}
-                  </span>
+                  <span className="block text-[11px] leading-snug text-ink-2">{opt.title}</span>
                 </span>
               </button>
             )

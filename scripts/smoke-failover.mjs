@@ -117,7 +117,7 @@ console.log(`ChatDDB Failover & SSE Resilience Smoke Test (${BASE_URL})`)
 console.log('======================================================\n')
 
 const testProvider = {
-  key: 'agentrouter',
+  key: 'wireseal',
   label: 'Stub Provider',
   baseUrl: BASE_URL,
   keyEnvNames: ['TEST_KEY'],
@@ -137,7 +137,7 @@ try {
     let firstAttemptFailed = false
     try {
       await callUpstream(
-        { provider: 'agentrouter', upstreamModel: 'primary' },
+        { provider: 'wireseal', upstreamModel: 'primary' },
         testProvider,
         ['k1'],
         {
@@ -160,7 +160,7 @@ try {
 
     // Secondary call should succeed
     const secondary = await callUpstream(
-      { provider: 'agentrouter', upstreamModel: 'secondary' },
+      { provider: 'wireseal', upstreamModel: 'secondary' },
       testProvider,
       ['k1'],
       {
@@ -180,7 +180,7 @@ try {
     callCount = 0
 
     const res = await callUpstream(
-      { provider: 'agentrouter', upstreamModel: 'model-a' },
+      { provider: 'wireseal', upstreamModel: 'model-a' },
       testProvider,
       ['key-1', 'key-2'], // Rotates from key-1 to key-2
       {
@@ -202,7 +202,7 @@ try {
     let thrown = null
     try {
       await callUpstream(
-        { provider: 'agentrouter', upstreamModel: 'model-a' },
+        { provider: 'wireseal', upstreamModel: 'model-a' },
         testProvider,
         ['key-1'],
         {
@@ -219,7 +219,7 @@ try {
 
     // Call to fallback target succeeds
     const fallback = await callUpstream(
-      { provider: 'agentrouter', upstreamModel: 'model-b' },
+      { provider: 'wireseal', upstreamModel: 'model-b' },
       testProvider,
       ['key-1'],
       {

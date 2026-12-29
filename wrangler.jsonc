@@ -97,8 +97,7 @@
   },
 
   // Secrets, never vars:
-  //   AGENTROUTER_API_KEY  the AgentRouter key (with optional secondary/tertiary keys)
-  //   APINEX_API_KEY       the ApiNex API text provider key (with optional secondary/tertiary keys)
+  //   WIRESEAL_API_KEY     the Wireseal key (with optional secondary/tertiary keys)
   //   POLLINATIONS_API_KEY the backup image provider's key (optional)
   //   FILE_URL_SECRET      HMAC key for signed file-view URLs
   //   IP_HASH_SALT         salt for the truncated IP hash in the audit log

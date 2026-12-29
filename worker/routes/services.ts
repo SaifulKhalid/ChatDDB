@@ -16,6 +16,8 @@ export interface PublicAiService {
   reasoning: boolean
   tools: boolean
   default: boolean
+  /** 'autopilot' | 'chatgpt' | 'deepseek' on the three one-tap entries. */
+  headline?: 'autopilot' | 'chatgpt' | 'deepseek'
 }
 
 /**
@@ -33,6 +35,7 @@ export async function getAiServices(ctx: RequestContext): Promise<Response> {
     reasoning: m.capabilities.reasoning,
     tools: m.capabilities.tools,
     default: m.key === defaultModel.key,
+    ...(m.headline ? { headline: m.headline } : {}),
   }))
 
   const res = json({ services: publicServices }, 200, ctx.request, ctx.env)

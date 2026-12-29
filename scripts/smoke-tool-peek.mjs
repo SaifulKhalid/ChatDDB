@@ -50,7 +50,7 @@ const toolStart = (name = 'generate_image', id = 'call_1') =>
     choices: [{ delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: '' } }] } }],
   })
 
-/** `function.arguments` split one token per frame, the way AgentRouter sends it. */
+/** `function.arguments` split one token per frame, the way it arrives on the wire. */
 function toolArgs(args) {
   const pieces = args.match(/.{1,6}/g) ?? []
   return pieces.map((p) => frame({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: p } }] } }] }))
@@ -136,7 +136,7 @@ console.log('\n  3. a tool call with no preamble still works')
 console.log('\n  4. a terminal frame ends the lookahead immediately')
 // ---------------------------------------------------------------------------
 {
-  // AgentRouter's shape: prose as one blob, then finish_reason. The scan must
+  // Prose as one blob, then finish_reason. The scan must
   // stop there rather than spending its whole budget on a finished stream.
   const tail = Array.from({ length: 40 }, (_, i) => content(` ignored-${i}`))
   const { res, state } = sseResponse([content('A single blob of prose.'), finish('stop'), DONE, ...tail])

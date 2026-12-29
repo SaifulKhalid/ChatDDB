@@ -5,7 +5,7 @@
  *
  * ## What happened
  *
- * AgentRouter reaches Anthropic natively and re-serialises the reply into an
+ * An upstream reaches Anthropic natively and re-serialises the reply into an
  * OpenAI-compatible stream. One of Anthropic's native events has no OpenAI
  * equivalent, and instead of dropping it the gateway writes the JSON for
  * "nothing":
@@ -54,7 +54,7 @@ const content = (text) => frame({ choices: [{ delta: { content: text } }] })
 const finish = (reason) => frame({ choices: [{ delta: {}, finish_reason: reason }] })
 const DONE = 'data: [DONE]\n\n'
 
-/** The frame itself, exactly as AgentRouter puts it on the wire. */
+/** The frame itself, exactly as it appears on the wire. */
 const NULL_FRAME = 'data: null\n\n'
 
 function sseResponse(frames) {
@@ -79,6 +79,11 @@ async function drain(res) {
     result = r
   })
   const text = await new Response(stream).text()
+  // The tap fires in the pump's `finally`, which can land a task after the
+  // reader sees EOF. Wait for it rather than asserting on a null.
+  for (let i = 0; i < 50 && result === null; i++) {
+    await new Promise((r) => setTimeout(r, 1))
+  }
   return { text, result }
 }
 

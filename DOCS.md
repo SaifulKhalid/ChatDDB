@@ -13,13 +13,13 @@ Text requests use a streamlined, zero-D1 static catalogue routing path:
    (zero database queries).
 2. Rate-limiting check, session verification/creation, history read, and preloaded
    attachment checks run concurrently via `Promise.all` in a single parallel step.
-3. `worker/routing.ts` selects eligible targets for the model across the two supported
-   providers (**AgentRouter** and **ApiNex**), observing per-isolate in-memory
-   circuit breakers (trips for 60s after 3 consecutive failures).
-4. `callUpstream()` executes the request against the provider using its configured
-   wire protocol (`/v1/responses` for AgentRouter, `/v1/chat/completions` for ApiNex),
+3. `worker/routing.ts` walks the model's target ladder against the single upstream
+   (**Wireseal**), observing per-isolate in-memory circuit breakers (trips for 60s
+   after 3 consecutive failures).
+4. `callUpstream()` executes the request against `https://api.wireseal.dev/v1/chat/completions`,
    enforcing separate TTFB timeouts (default 20s) and total timeouts (default 180s),
-   with multi-key rotation and last-good key memory.
+   with multi-key rotation and last-good key memory. A pinned model must be served
+   by the model it asked for; Autopilot may be answered by any Wireseal route.
 5. If the primary target fails prior to sending the first byte, the router fails
    over silently to the next target. If a failure occurs post-first-byte, it is
    emitted as a stream error frame without corrupting or restarting the client response.
@@ -37,17 +37,16 @@ Non-secret operational settings are in `wrangler.jsonc`; secrets belong in
 
 | Secret | Purpose |
 | --- | --- |
-| `AGENTROUTER_API_KEY`, `_2`, `_3` | Credentials for AgentRouter (`https://agentrouter.org/v1`); rotated on 401/429. |
-| `APINEX_API_KEY`, `_2`, `_3` | Credentials for ApiNex (`https://api.apinex.bond/v1`); rotated on 401/429. |
+| `WIRESEAL_API_KEY`, `_2`, `_3` | Credentials for Wireseal (`https://api.wireseal.dev/v1`); rotated on 401/429. |
 | `UPSTREAM_TTFB_TIMEOUT_MS` | Optional time-to-first-byte timeout in ms (default 20,000). |
 | `POLLINATIONS_API_KEY` | Optional fallback image provider credential. |
 | `FILE_URL_SECRET` | Signs short-lived file-view URLs. |
 | `IP_HASH_SALT` | Salts IP hashes written to audit data. |
 
-AI provider base URLs, headers, models, priority, capabilities, and completion
-configuration are private database records seeded by migration `0007`. Change
-them through the admin interface or its protected API; do not add a parallel
-environment-variable model registry.
+The upstream provider, its base URL and headers, and the model catalogue
+(public names, aliases, capability flags, target ladders) are code, not database
+records: edit `worker/catalog.ts`. The AI tables seeded by migration `0007` are
+legacy and are no longer read on the request path.
 
 Other Worker variables control Firebase identity, PDF limits, attachment limits,
 image generation, SVG prompting, CORS, and rate limits. `POLLINATIONS_ENABLED`

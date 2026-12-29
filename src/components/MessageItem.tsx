@@ -275,6 +275,16 @@ function AssistantMessage({
         <Logo size={26} />
       </div>
       <div className="min-w-0 flex-1">
+        {message.model && (
+          <div className="mb-1 flex items-center gap-1.5">
+            <span
+              className="rounded bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-ink-2"
+              title={`Answered by ${message.model}`}
+            >
+              {message.model}
+            </span>
+          </div>
+        )}
         {message.content.length === 0 && message.streaming ? (
           <ThinkingIndicator />
         ) : (
@@ -291,7 +301,7 @@ function AssistantMessage({
               {message.error}
             </p>
             <p className="px-1 text-xs text-ink-2">
-              Please switch to Auto mode if you think something is wrong with this model
+              Try Autopilot, or pick another model, if you think something is wrong here.
             </p>
           </div>
         )}
@@ -313,14 +323,6 @@ function AssistantMessage({
               >
                 <RotateCcw size={15} />
               </button>
-            )}
-            {message.model && (
-              <span
-                className="ml-1.5 rounded bg-surface-3 px-1.5 py-0.5 font-mono text-[10px] text-ink-2"
-                title={`Model: ${message.model}`}
-              >
-                {message.model}
-              </span>
             )}
           </div>
         )}

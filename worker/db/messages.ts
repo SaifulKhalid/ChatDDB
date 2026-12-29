@@ -48,38 +48,72 @@ export interface PublicMessage {
 }
 
 /**
- * Public service names, exactly as migration 0007 seeds `ai_services.public_name`.
+ * Public service names, exactly as `worker/catalog.ts` declares them.
  *
  * A row already carrying one of these is passed through untouched, which is the
- * ordinary case: `persistAssistant` in `routes/chat.ts` stores
- * `service.public_name`, never the upstream id.
+ * ordinary case: `persistAssistant` in `routes/chat.ts` stores the public name
+ * of the model that answered, never an upstream id.
  */
 const PUBLIC_SERVICE_NAMES: readonly string[] = [
+  'Autopilot',
   'ChatGPT',
+  'ChatGPT 6.1',
+  'ChatGPT Terra',
+  'ChatGPT Luna',
+  'DeepSeek',
+  'GLM-5.3',
+  'Nemotron Ultra',
+  'Nemotron VL',
+  'Nemotron Lightning',
+  'Nemotron Omni',
+  'Gemma 4 31B',
+  'Gemma 4 26B',
+  'INTELLECT-4',
+  'Flint 1.1',
+  'ScaleDown Toolcall',
+  'Particle-1',
+  'LFM-3',
+  'Beam Contributor',
+  'Glyph Cluster',
+  'Qwen 3.7 Flash',
+  // Names this catalogue used to serve. Nothing new is written under them, but
+  // transcripts from that era still carry them and a badge is better history
+  // than a blank space.
   'Gemini',
   'Claude',
-  'DeepSeek',
-  'GLM',
   'Grok',
+  'GLM',
 ]
 
 /**
  * Upstream model-id families mapped to the public service that fronts them,
  * matched as a **prefix** rather than anywhere in the string.
  *
- * Every prefix here is the leading segment of an id migration 0007 actually
- * seeds into `ai_routes.upstream_model_id` (`gpt-5.6-sol`, `gemini-3.7-flash`,
- * `claude-opus-5`, `deepseek-v4-flash`, `glm-5.3`), plus `grok-` for the sixth
- * seeded service. It exists for rows written before the catalogue did, and for
- * anything that stores an upstream id by mistake.
+ * Only reached by rows written before the catalogue did, or by a row that stored
+ * an upstream id by mistake — including the image-generation ids, which are
+ * namespaced by their vendor. Anchored matching, so `solar-10.7b` cannot be
+ * mistaken for anything.
  */
 const UPSTREAM_FAMILIES: readonly (readonly [prefix: string, service: string])[] = [
+  ['openai/gpt-', 'ChatGPT'],
   ['gpt-', 'ChatGPT'],
-  ['gemini-', 'Gemini'],
-  ['claude-', 'Claude'],
+  ['deepseek/', 'DeepSeek'],
   ['deepseek-', 'DeepSeek'],
-  ['glm-', 'GLM'],
-  ['grok-', 'Grok'],
+  ['z-ai/glm', 'GLM-5.3'],
+  ['glm-', 'GLM-5.3'],
+  ['nvidia/nemotron-3-ultra', 'Nemotron Ultra'],
+  ['nvidia/nemotron-3.5-super-vl', 'Nemotron VL'],
+  ['nvidia/nemotron-3.5-lightning', 'Nemotron Lightning'],
+  ['nvidia/nemotron-3-nano-omni', 'Nemotron Omni'],
+  ['google/gemma', 'Gemma'],
+  ['qwen/', 'Qwen'],
+  ['prime-intellect/', 'INTELLECT-4'],
+  ['recursive/', 'Flint 1.1'],
+  ['scaledown/', 'ScaleDown Toolcall'],
+  ['particle-ai/', 'Particle-1'],
+  ['liquid/', 'LFM-3'],
+  ['reflection/', 'Beam Contributor'],
+  ['stealth/', 'Glyph Cluster'],
 ]
 
 /**

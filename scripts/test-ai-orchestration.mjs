@@ -11,7 +11,7 @@
 
 import { strict as assert } from 'assert'
 import { classifyHttpResponse, classifyNetworkError } from '../worker/adapters/errors.ts'
-import { MODELS, PROVIDERS, resolveModel } from '../worker/catalog.ts'
+import { MODELS, PROVIDERS, publicNameForServed, resolveModel } from '../worker/catalog.ts'
 import { getCircuitBreakerStatus } from '../worker/routing.ts'
 import { toPublicModelKey } from '../worker/db/messages.ts'
 
@@ -39,8 +39,8 @@ test('classifyHttpResponse: 429 Rate Limit is crossable with sanitized message',
     429,
     { message: 'Rate limit exceeded on upstream model gpt-6.1-sol' },
     'ChatGPT',
-    'AgentRouter',
-    'gpt-6.1-sol',
+    'Wireseal',
+    'openai/gpt-6.2-sol',
     '30',
   )
   assert.equal(classified.crossable, true)
@@ -48,24 +48,24 @@ test('classifyHttpResponse: 429 Rate Limit is crossable with sanitized message',
   assert.equal(classified.category, 'rate_limited')
   assert.equal(classified.retryAfterSeconds, 30)
   // Strict sanitization: must NEVER contain upstream model or provider name
-  assert(!classified.publicMessage.includes('gpt-6.1-sol'), 'Should not contain model ID')
-  assert(!classified.publicMessage.includes('AgentRouter'), 'Should not contain provider name')
+  assert(!classified.publicMessage.includes('openai/gpt-6.2-sol'), 'Should not contain model ID')
+  assert(!classified.publicMessage.includes('Wireseal'), 'Should not contain provider name')
   assert(classified.publicMessage.includes('ChatGPT'), 'Should reference public service name')
 })
 
 test('classifyHttpResponse: 502/503 Gateway Error is crossable', () => {
   const classified = classifyHttpResponse(
     502,
-    { message: 'Bad Gateway from agentrouter.org/v1' },
+    { message: 'Bad Gateway from api.wireseal.dev/v1' },
     'ChatGPT',
-    'AgentRouter',
-    'gpt-6.1-sol',
+    'Wireseal',
+    'openai/gpt-6.2-sol',
   )
   assert.equal(classified.crossable, true)
   assert.equal(classified.publicStatus, 502)
   assert.equal(classified.category, 'upstream_server_error')
-  assert(!classified.publicMessage.includes('agentrouter'), 'Should not leak upstream domain')
-  assert(!classified.publicMessage.includes('gpt-6.1-sol'), 'Should not leak model ID')
+  assert(!classified.publicMessage.includes('wireseal.dev'), 'Should not leak upstream domain')
+  assert(!classified.publicMessage.includes('openai/gpt-6.2-sol'), 'Should not leak model ID')
 })
 
 test('classifyHttpResponse: 400 Bad Request is NOT crossable (client issue)', () => {
@@ -73,8 +73,8 @@ test('classifyHttpResponse: 400 Bad Request is NOT crossable (client issue)', ()
     400,
     { message: 'Invalid format' },
     'ChatGPT',
-    'ApiNex',
-    'free/gpt-6-luna',
+    'Wireseal',
+    'wireseal/never-stop',
   )
   assert.equal(classified.crossable, false)
   assert.equal(classified.publicStatus, 400)
@@ -86,8 +86,8 @@ test('classifyHttpResponse: 401 Insufficient Quota is crossable to backup provid
     401,
     { message: 'insufficient_user_quota: please recharge balance' },
     'ChatGPT',
-    'AgentRouter',
-    'gpt-6.1-sol',
+    'Wireseal',
+    'openai/gpt-6.2-sol',
   )
   assert.equal(classified.crossable, true)
   assert.equal(classified.category, 'quota_exhausted')
@@ -96,40 +96,84 @@ test('classifyHttpResponse: 401 Insufficient Quota is crossable to backup provid
 test('classifyNetworkError: Abort / Timeout is crossable', () => {
   const timeoutErr = new Error('The operation was aborted due to timeout')
   timeoutErr.name = 'TimeoutError'
-  const classified = classifyNetworkError(timeoutErr, 'ChatGPT', 'AgentRouter', 'gpt-6.1-sol')
+  const classified = classifyNetworkError(timeoutErr, 'ChatGPT', 'Wireseal', 'openai/gpt-6.2-sol')
   assert.equal(classified.crossable, true)
   assert.equal(classified.category, 'timeout')
   assert.equal(classified.publicStatus, 504)
-  assert(!classified.publicMessage.includes('AgentRouter'))
+  assert(!classified.publicMessage.includes('Wireseal'))
 })
 
 // 2. Static Catalogue Tests
-test('catalog: exactly two providers configured (AgentRouter & ApiNex)', () => {
-  assert.deepEqual(Object.keys(PROVIDERS).sort(), ['agentrouter', 'apinex'])
-  assert.equal(PROVIDERS.agentrouter.protocol, 'responses')
-  assert.equal(PROVIDERS.apinex.protocol, 'chat_completions')
+test('catalog: exactly one provider configured (Wireseal)', () => {
+  assert.deepEqual(Object.keys(PROVIDERS).sort(), ['wireseal'])
+  assert.equal(PROVIDERS.wireseal.protocol, 'chat_completions')
+  assert.equal(PROVIDERS.wireseal.baseUrl, 'https://api.wireseal.dev/v1')
+  assert.deepEqual(PROVIDERS.wireseal.keyEnvNames, ['WIRESEAL_API_KEY', 'WIRESEAL_API_KEY_2', 'WIRESEAL_API_KEY_3'])
+  assert.equal(PROVIDERS.wireseal.headers['User-Agent'], undefined)
 })
 
 test('catalog: resolveModel resolves default and aliases', () => {
   const defaultModel = resolveModel()
-  assert.equal(defaultModel.key, 'chatgpt')
-  assert.ok(defaultModel.targets.length >= 2, 'Default model has primary and fallback targets')
-
-  const byAlias = resolveModel('gpt-5.6-sol')
-  assert.equal(byAlias.key, 'chatgpt')
+  assert.equal(defaultModel.key, 'autopilot')
+  assert.ok(defaultModel.targets.length >= 2, 'Autopilot has a cascade and a fallback target')
 
   const auto = resolveModel('auto')
-  assert.equal(auto.key, 'chatgpt')
+  assert.equal(auto.key, 'autopilot')
+
+  assert.equal(resolveModel('gpt').key, 'chatgpt')
+  assert.equal(resolveModel('openai/gpt-6.2-sol').key, 'chatgpt')
+  assert.equal(resolveModel('deepseek').key, 'deepseek')
+  assert.equal(resolveModel('nope').key, 'autopilot', 'unknown keys decay to the default')
 })
 
-test('catalog: models define fallback targets across the two providers', () => {
+test('catalog: every model targets Wireseal with a live id', () => {
   for (const model of MODELS) {
     assert.ok(model.targets.length >= 1)
     for (const tgt of model.targets) {
-      assert.ok(tgt.provider === 'agentrouter' || tgt.provider === 'apinex')
+      assert.equal(tgt.provider, 'wireseal')
       assert.ok(tgt.upstreamModel.length > 0)
+      assert.ok(!tgt.upstreamModel.includes(' '), 'upstream ids never contain spaces')
     }
   }
+})
+
+test('catalog: exactly three headline entries, in composer order', () => {
+  const headlines = MODELS.filter((m) => m.headline).map((m) => m.headline)
+  assert.deepEqual(headlines, ['autopilot', 'chatgpt', 'deepseek'])
+})
+
+test('catalog: vision capability matches every target of that model', () => {
+  for (const model of MODELS) {
+    for (const tgt of model.targets) {
+      assert.equal(tgt.vision, model.capabilities.vision, `${model.key} target vision flag`)
+    }
+  }
+})
+
+test('catalog: publicNameForServed names the model that answered', () => {
+  assert.equal(publicNameForServed('openai/gpt-6.2-sol'), 'ChatGPT')
+  assert.equal(publicNameForServed('deepseek/deepseek-v4.1-flash-1017'), 'DeepSeek')
+  assert.equal(publicNameForServed('z-ai/glm-5.3:free'), 'GLM-5.3')
+  assert.equal(publicNameForServed('nvidia/nemotron-3.5-super-vl:free'), 'Nemotron VL')
+  assert.equal(publicNameForServed('wireseal/never-stop'), null, 'the router itself is not a model')
+  assert.equal(publicNameForServed('totally-unknown'), null)
+  assert.equal(publicNameForServed(null), null)
+})
+
+test('classifyHttpResponse: missing upstream pool is a 503, not a credential error', () => {
+  const classified = classifyHttpResponse(
+    401,
+    { message: 'no credential for provider' },
+    'DeepSeek',
+    'Wireseal',
+    'deepseek/deepseek-v4.1-flash-1017',
+    null,
+    'user_credential_required',
+  )
+  assert.equal(classified.publicStatus, 503)
+  assert.equal(classified.category, 'model_unavailable')
+  assert.equal(classified.crossable, false)
+  assert(!classified.publicMessage.includes('deepseek/'), 'Should not leak the upstream id')
 })
 
 // 3. Circuit Breaker & Health Tests
@@ -141,16 +185,19 @@ test('circuit breaker: getCircuitBreakerStatus returns object', () => {
 // 4. Public Model Key Mapping Tests
 test('toPublicModelKey: maps internal IDs to clean public names', () => {
   assert.equal(toPublicModelKey('gpt-5.6-sol'), 'ChatGPT')
+  assert.equal(toPublicModelKey('openai/gpt-6.2-sol'), 'ChatGPT')
+  assert.equal(toPublicModelKey('deepseek/deepseek-v4.1-flash-1017'), 'DeepSeek')
   assert.equal(toPublicModelKey('deepseek-v4-flash'), 'DeepSeek')
-  assert.equal(toPublicModelKey('gemini-3.7-flash'), 'Gemini')
-  assert.equal(toPublicModelKey('claude-opus-5'), 'Claude')
-  assert.equal(toPublicModelKey('glm-5.3'), 'GLM')
+  assert.equal(toPublicModelKey('z-ai/glm-5.3:free'), 'GLM-5.3')
+  assert.equal(toPublicModelKey('nvidia/nemotron-3.5-super-vl:free'), 'Nemotron VL')
   assert.equal(toPublicModelKey('ChatGPT'), 'ChatGPT')
   assert.equal(toPublicModelKey(null), null)
 })
 
 test('toPublicModelKey: passes through every seeded public name unchanged', () => {
-  for (const name of ['ChatGPT', 'Gemini', 'Claude', 'DeepSeek', 'GLM', 'Grok']) {
+  // Includes the names the pre-Wireseal catalogue served: old transcript rows
+  // still carry them and must keep rendering their badge.
+  for (const name of ['Autopilot', 'ChatGPT', 'ChatGPT Terra', 'DeepSeek', 'GLM-5.3', 'Qwen 3.7 Flash', 'Gemini', 'Claude', 'Grok']) {
     assert.equal(toPublicModelKey(name), name)
   }
 })

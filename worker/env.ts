@@ -25,14 +25,10 @@ export interface WorkerEnv {
   AI?: Ai
 
   // ---- Secrets (`wrangler secret put` / .dev.vars) ------------------------
-  /** AgentRouter API keys, tried in order. */
-  AGENTROUTER_API_KEY?: string
-  AGENTROUTER_API_KEY_2?: string
-  AGENTROUTER_API_KEY_3?: string
-  /** ApiNex API keys, tried in order. */
-  APINEX_API_KEY?: string
-  APINEX_API_KEY_2?: string
-  APINEX_API_KEY_3?: string
+  /** Wireseal API keys, tried in order. */
+  WIRESEAL_API_KEY?: string
+  WIRESEAL_API_KEY_2?: string
+  WIRESEAL_API_KEY_3?: string
   /** Upstream TTFB timeout in milliseconds (default: 20000). */
   UPSTREAM_TTFB_TIMEOUT_MS?: string
   /** Salt for `ip_hash`. Rotating it deliberately breaks old correlations. */

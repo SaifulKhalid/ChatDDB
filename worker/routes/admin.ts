@@ -528,19 +528,12 @@ export async function getProviderHealth(ctx: AuthedContext): Promise<Response> {
 
   const circuits = getCircuitBreakerStatus()
   const providers = {
-    agentrouter: {
-      label: PROVIDERS.agentrouter.label,
-      baseUrl: PROVIDERS.agentrouter.baseUrl,
-      protocol: PROVIDERS.agentrouter.protocol,
-      configured: resolveApiKeys(ctx.env, 'agentrouter').length > 0,
-      keysCount: resolveApiKeys(ctx.env, 'agentrouter').length,
-    },
-    apinex: {
-      label: PROVIDERS.apinex.label,
-      baseUrl: PROVIDERS.apinex.baseUrl,
-      protocol: PROVIDERS.apinex.protocol,
-      configured: resolveApiKeys(ctx.env, 'apinex').length > 0,
-      keysCount: resolveApiKeys(ctx.env, 'apinex').length,
+    wireseal: {
+      label: PROVIDERS.wireseal.label,
+      baseUrl: PROVIDERS.wireseal.baseUrl,
+      protocol: PROVIDERS.wireseal.protocol,
+      configured: resolveApiKeys(ctx.env, 'wireseal').length > 0,
+      keysCount: resolveApiKeys(ctx.env, 'wireseal').length,
     },
   }
 

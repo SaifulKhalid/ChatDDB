@@ -1,14 +1,13 @@
 /**
- * Simplified, zero-database routing layer for ChatDDB.
+ * Routing layer for ChatDDB.
  *
- * Exactly two upstream providers: AgentRouter and ApiNex.
- * Features:
- *  - Static model resolution from catalog.ts (0 D1 reads)
- *  - Per-isolate in-memory circuit breaker (trips for 60s after 3 failures)
- *  - Last-good API key memory per provider
- *  - Unified callUpstream supporting chat completions and responses API
- *  - Separate 20s TTFB timeout from 180s total timeout
- *  - Pre-first-byte silent failover on crossable errors
+ * One upstream provider (Wireseal), one wire protocol (OpenAI chat completions).
+ * What is left here is the part worth keeping:
+ *  - per-isolate in-memory circuit breaker (trips for 60s after 3 failures)
+ *  - last-good API key memory per provider, rotated on auth errors and 429
+ *  - 30s TTFB deadline separate from the 180s total deadline
+ *  - silent failover before the first byte
+ *  - the model Wireseal says it actually served, for attribution
  */
 
 import {
@@ -16,6 +15,8 @@ import {
   type ProviderConfig,
   type ProviderKey,
   type PublicModel,
+  AUTOPILOT_MODEL,
+  AUTOPILOT_VISION_MODEL,
   PROVIDERS,
   resolveModel,
 } from './catalog.ts'
@@ -44,11 +45,13 @@ export interface RoutedResult {
   target: ModelTarget
   provider: ProviderConfig
   upstreamModelId: string
+  /** The model Wireseal reports it actually used, when it says. */
+  servedModelId: string | null
   latencyMs: number
 }
 
 // ---------------------------------------------------------------------------
-// Per-isolate In-Memory State
+// Per-isolate in-memory state
 // ---------------------------------------------------------------------------
 
 interface TargetHealth {
@@ -81,6 +84,7 @@ function recordFailure(t: ModelTarget): void {
   healthMap.set(k, {
     consecutiveFailures: nextFailures,
     circuitUntil: trip ? Date.now() + 60_000 : current.circuitUntil,
+    lastLatencyMs: current.lastLatencyMs,
   })
 }
 
@@ -97,7 +101,7 @@ export function getCircuitBreakerStatus(): Record<string, { open: boolean; failu
 }
 
 // ---------------------------------------------------------------------------
-// Keys & Upstream Transport
+// Keys
 // ---------------------------------------------------------------------------
 
 export function resolveApiKeys(env: WorkerEnv, providerKey: ProviderKey): string[] {
@@ -116,202 +120,8 @@ export function resolveApiKeys(env: WorkerEnv, providerKey: ProviderKey): string
 }
 
 // ---------------------------------------------------------------------------
-// Wire Format & Responses-API Normalization
+// Upstream transport
 // ---------------------------------------------------------------------------
-
-export function toResponsesApiContent(content: unknown): unknown {
-  if (typeof content === 'string' || content === null || content === undefined) return content
-  if (!Array.isArray(content)) return content
-  return content.map((part) => {
-    if (typeof part === 'object' && part !== null) {
-      const p = part as Record<string, unknown>
-      if (p.type === 'text') {
-        return { type: 'input_text', text: p.text }
-      }
-      if (p.type === 'image_url') {
-        const url = typeof p.image_url === 'string' ? p.image_url : (p.image_url as { url?: string })?.url
-        return { type: 'input_image', image_url: url }
-      }
-    }
-    return part
-  })
-}
-
-export function toChatCompletionsContent(content: unknown): unknown {
-  if (typeof content === 'string' || content === null || content === undefined) return content
-  if (!Array.isArray(content)) return content
-  return content.map((part) => {
-    if (typeof part === 'object' && part !== null) {
-      const p = part as Record<string, unknown>
-      if (p.type === 'input_text') {
-        return { type: 'text', text: p.text }
-      }
-      if (p.type === 'input_image') {
-        const url = typeof p.image_url === 'string' ? p.image_url : (p.image_url as { url?: string })?.url
-        return { type: 'image_url', image_url: { url } }
-      }
-    }
-    return part
-  })
-}
-
-/**
- * Translates a single SSE line from OpenAI Responses API to OpenAI Chat-Completions chunk.
- * Ignores *.done text, reasoning items, and non-content frames to prevent duplicate text.
- */
-export function translateResponsesLine(line: string): string | null {
-  if (!line.startsWith('data:')) return null
-  const payload = line.slice(5).trim()
-  if (!payload) return null
-  if (payload === '[DONE]') return 'data: [DONE]\n\n'
-
-  let chunk: Record<string, unknown>
-  try {
-    chunk = JSON.parse(payload)
-  } catch {
-    return null
-  }
-
-  const type = String(chunk.type ?? '')
-
-  // 1. Text delta: response.output_text.delta
-  if (type === 'response.output_text.delta') {
-    const delta = typeof chunk.delta === 'string' ? chunk.delta : ''
-    if (delta.length === 0) return null
-    return `data: ${JSON.stringify({
-      choices: [{ index: 0, delta: { content: delta }, finish_reason: null }],
-    })}\n\n`
-  }
-
-  // 2. Tool call added: response.output_item.added (type: function_call)
-  if (type === 'response.output_item.added') {
-    const item = chunk.item as { id?: string; type?: string; name?: string; call_id?: string; arguments?: string } | undefined
-    if (item && item.type === 'function_call') {
-      return `data: ${JSON.stringify({
-        choices: [
-          {
-            index: 0,
-            delta: {
-              tool_calls: [
-                {
-                  index: 0,
-                  id: item.call_id ?? item.id ?? 'call_0',
-                  type: 'function',
-                  function: {
-                    name: item.name ?? '',
-                    arguments: item.arguments ?? '',
-                  },
-                },
-              ],
-            },
-            finish_reason: null,
-          },
-        ],
-      })}\n\n`
-    }
-    return null
-  }
-
-  // 3. Tool call argument fragment: response.function_call_arguments.delta
-  if (type === 'response.function_call_arguments.delta') {
-    const delta = typeof chunk.delta === 'string' ? chunk.delta : ''
-    return `data: ${JSON.stringify({
-      choices: [
-        {
-          index: 0,
-          delta: {
-            tool_calls: [
-              {
-                index: 0,
-                function: {
-                  arguments: delta,
-                },
-              },
-            ],
-          },
-          finish_reason: null,
-        },
-      ],
-    })}\n\n`
-  }
-
-  // 4. Completed: response.completed
-  if (type === 'response.completed') {
-    const resp = chunk.response as {
-      usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number }
-    } | undefined
-    const usage = resp?.usage
-      ? {
-          prompt_tokens: resp.usage.input_tokens ?? 0,
-          completion_tokens: resp.usage.output_tokens ?? 0,
-          total_tokens: resp.usage.total_tokens ?? 0,
-        }
-      : undefined
-
-    const completionFrame = JSON.stringify({
-      choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-      ...(usage ? { usage } : {}),
-    })
-    return `data: ${completionFrame}\n\ndata: [DONE]\n\n`
-  }
-
-  // 5. Error
-  if (type === 'error' || chunk.error) {
-    return `data: ${JSON.stringify({ error: chunk.error ?? { message: 'Upstream generation failed' } })}\n\n`
-  }
-
-  // All other events are intentionally dropped:
-  // - response.output_text.done (ignores done text to prevent duplicates!)
-  // - response.content_part.done
-  // - response.output_item.done
-  // - reasoning items
-  // - response.created / in_progress
-  return null
-}
-
-export function normalizeResponsesApiStream(
-  upstreamStream: ReadableStream<Uint8Array>,
-): ReadableStream<Uint8Array> {
-  const reader = upstreamStream.getReader()
-  const decoder = new TextDecoder()
-  const encoder = new TextEncoder()
-  let buffer = ''
-
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) {
-          if (buffer.trim()) {
-            const translated = translateResponsesLine(buffer.trim())
-            if (translated) controller.enqueue(encoder.encode(translated))
-          }
-          controller.close()
-          return
-        }
-
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-
-        let emitted = false
-        for (const raw of lines) {
-          const line = raw.trim()
-          if (!line) continue
-          const translated = translateResponsesLine(line)
-          if (translated) {
-            controller.enqueue(encoder.encode(translated))
-            emitted = true
-          }
-        }
-        if (emitted) return
-      }
-    },
-    async cancel(reason) {
-      await reader.cancel(reason)
-    },
-  })
-}
 
 export async function callUpstream(
   target: ModelTarget,
@@ -324,7 +134,7 @@ export async function callUpstream(
     ttfbTimeoutMs?: number
     totalTimeoutMs?: number
   },
-): Promise<{ res: Response; latencyMs: number }> {
+): Promise<{ res: Response; latencyMs: number; servedModelId: string | null }> {
   if (keys.length === 0) {
     throw new ClassifiedUpstreamError({
       publicStatus: 500,
@@ -337,56 +147,19 @@ export async function callUpstream(
 
   const startIdx = (lastGoodKeyMap.get(provider.key) ?? 0) % keys.length
   const keyOrder = keys.map((_, i) => (startIdx + i) % keys.length)
-  const isResponsesApi = provider.protocol === 'responses'
-  const url = `${provider.baseUrl.replace(/\/+$/, '')}/${isResponsesApi ? 'responses' : 'chat/completions'}`
+  const url = `${provider.baseUrl.replace(/\/+$/, '')}/chat/completions`
 
   const bodyObj: Record<string, unknown> = {
     model: target.upstreamModel,
     stream: true,
+    messages: request.messages,
   }
-
-  if (isResponsesApi) {
-    const systemParts: string[] = []
-    const inputItems: ChatMessage[] = []
-
-    for (const msg of request.messages) {
-      if (msg.role === 'system') {
-        if (typeof msg.content === 'string') {
-          systemParts.push(msg.content)
-        }
-      } else {
-        inputItems.push({
-          ...msg,
-          content: toResponsesApiContent(msg.content) as any,
-        })
-      }
-    }
-
-    if (systemParts.length > 0) {
-      bodyObj.instructions = systemParts.join('\n\n')
-    }
-    bodyObj.input = inputItems
-
-    if (request.tools && request.tools.length > 0) {
-      bodyObj.tools = request.tools.map((t) => ({
-        type: 'function',
-        name: t.function.name,
-        description: t.function.description,
-        parameters: t.function.parameters,
-      }))
-    }
-  } else {
-    bodyObj.messages = request.messages.map((m) => ({
-      ...m,
-      content: toChatCompletionsContent(m.content) as any,
-    }))
-    if (request.tools && request.tools.length > 0) {
-      bodyObj.tools = request.tools
-      bodyObj.tool_choice = 'auto'
-    }
+  if (request.tools && request.tools.length > 0) {
+    bodyObj.tools = request.tools
+    bodyObj.tool_choice = 'auto'
   }
-
   const bodyJson = JSON.stringify(bodyObj)
+
   let lastError: ClassifiedUpstreamError | null = null
 
   for (let attempt = 0; attempt < keyOrder.length; attempt++) {
@@ -405,7 +178,7 @@ export async function callUpstream(
     const ttfbTimer = setTimeout(() => {
       timedOutOnTtfb = true
       controller.abort()
-    }, request.ttfbTimeoutMs ?? provider.ttfbTimeoutMs ?? 20000)
+    }, request.ttfbTimeoutMs ?? provider.ttfbTimeoutMs ?? 30000)
 
     const totalTimer = setTimeout(() => {
       controller.abort()
@@ -435,25 +208,24 @@ export async function callUpstream(
       if (res.ok && res.body) {
         clearTimeout(totalTimer)
         lastGoodKeyMap.set(provider.key, keyIdx)
-        const finalRes = isResponsesApi
-          ? new Response(normalizeResponsesApiStream(res.body), {
-              status: res.status,
-              statusText: res.statusText,
-              headers: {
-                ...Object.fromEntries(res.headers.entries()),
-                'content-type': 'text/event-stream; charset=utf-8',
-              },
-            })
-          : res
-        return { res: finalRes, latencyMs }
+        const servedModelId = res.headers.get('x-wireseal-model-served')
+        // The stream is OpenAI-shaped; Wireseal's `: wireseal-receipt` trailer
+        // and other comments are discarded by the SSE parser downstream.
+        return { res, latencyMs, servedModelId: servedModelId || null }
       }
 
       clearTimeout(totalTimer)
       const errText = await res.text().catch(() => '')
       let message = errText
+      let code: string | null = null
       try {
-        const j = JSON.parse(errText) as { error?: { message?: string }; message?: string }
+        const j = JSON.parse(errText) as {
+          error?: { message?: string; code?: string }
+          message?: string
+          code?: string
+        }
         message = j.error?.message ?? j.message ?? errText
+        code = j.error?.code ?? j.code ?? null
       } catch {}
 
       const classified = classifyHttpResponse(
@@ -463,6 +235,7 @@ export async function callUpstream(
         provider.label,
         target.upstreamModel,
         res.headers.get('retry-after'),
+        code,
       )
 
       if (res.status === 400) {
@@ -473,7 +246,14 @@ export async function callUpstream(
 
       lastError = new ClassifiedUpstreamError(classified)
 
-      if ((res.status === 401 || res.status === 429) && attempt < keyOrder.length - 1) {
+      // Rotate only when the *account key* is at fault. Wireseal reports a
+      // missing upstream pool as 401 `user_credential_required`, which no other
+      // key of ours can fix.
+      const isKeyFault =
+        res.status === 429 ||
+        (res.status === 401 && (code === null || code === 'invalid_api_key' || code === 'missing_api_key'))
+
+      if (isKeyFault && attempt < keyOrder.length - 1) {
         console.warn(`[${provider.label}] key rotation: key ${attempt + 1}/${keys.length} got HTTP ${res.status}`)
         continue
       }
@@ -503,8 +283,9 @@ export async function callUpstream(
         throw err
       }
 
-      const classified = classifyNetworkError(err, 'AI service', provider.label, target.upstreamModel)
-      lastError = new ClassifiedUpstreamError(classified)
+      lastError = new ClassifiedUpstreamError(
+        classifyNetworkError(err, 'AI service', provider.label, target.upstreamModel),
+      )
       throw lastError
     }
   }
@@ -513,19 +294,23 @@ export async function callUpstream(
 }
 
 // ---------------------------------------------------------------------------
-// Main Router
+// Main router
 // ---------------------------------------------------------------------------
 
 export async function routeChat(input: RouteInput): Promise<RoutedResult> {
-  const model = input.model ?? resolveModel(input.serviceOrKey ?? 'chatgpt')
+  const model = input.model ?? resolveModel(input.serviceOrKey ?? 'autopilot')
 
-  // Find all candidate targets where provider has keys configured
-  let candidateTargets = model.targets.filter((t) => {
-    const keys = resolveApiKeys(input.env, t.provider)
-    return keys.length > 0
-  })
+  // A turn carrying an image cannot go to the Autopilot cascade head, which is
+  // text-first: swap in the vision alias so the image is actually read.
+  const targets = input.hasImages
+    ? model.targets.map((t) =>
+        t.upstreamModel === AUTOPILOT_MODEL
+          ? { ...t, upstreamModel: AUTOPILOT_VISION_MODEL, vision: true }
+          : t,
+      )
+    : model.targets
 
-  // If request contains images, only consider targets with vision capability
+  let candidateTargets = targets.filter((t) => resolveApiKeys(input.env, t.provider).length > 0)
   if (input.hasImages) {
     candidateTargets = candidateTargets.filter((t) => t.vision)
   }
@@ -535,16 +320,15 @@ export async function routeChat(input: RouteInput): Promise<RoutedResult> {
       publicStatus: 500,
       category: 'not_configured',
       crossable: false,
-      publicMessage: 'No AI providers are configured. Set AGENTROUTER_API_KEY or APINEX_API_KEY.',
+      publicMessage: 'No AI providers are configured. Set WIRESEAL_API_KEY.',
       internalDiagnostic: 'Zero configured providers found in environment',
     })
   }
 
-  // Filter out targets with open circuit breakers (skip for 60s)
   const healthy = candidateTargets.filter((t) => !isCircuitOpen(t))
   let orderedTargets = healthy
 
-  // If every target is tripped, pick the one that recovers soonest
+  // If every target is tripped, pick the one that recovers soonest.
   if (healthy.length === 0) {
     orderedTargets = [...candidateTargets].sort((a, b) => {
       const uA = healthMap.get(targetKey(a))?.circuitUntil ?? 0
@@ -561,7 +345,7 @@ export async function routeChat(input: RouteInput): Promise<RoutedResult> {
     const keys = resolveApiKeys(input.env, target.provider)
 
     try {
-      const { res, latencyMs } = await callUpstream(target, provider, keys, {
+      const { res, latencyMs, servedModelId } = await callUpstream(target, provider, keys, {
         messages: input.messages,
         tools: input.tools,
         clientSignal: input.clientSignal,
@@ -574,6 +358,7 @@ export async function routeChat(input: RouteInput): Promise<RoutedResult> {
         target,
         provider,
         upstreamModelId: target.upstreamModel,
+        servedModelId,
         latencyMs,
       }
     } catch (err) {
@@ -591,8 +376,8 @@ export async function routeChat(input: RouteInput): Promise<RoutedResult> {
       lastError = classified
       recordFailure(target)
 
-      // Request-shape 400 errors indicate request schema/wire malformation.
-      // Log loudly and halt immediately rather than silently failing over.
+      // Request-shape 400 errors mean the request itself is malformed: fail
+      // loudly rather than replay the same body against another route.
       if (
         classified.classification.category === 'bad_request' ||
         classified.classification.category === 'validation_error'
@@ -603,7 +388,13 @@ export async function routeChat(input: RouteInput): Promise<RoutedResult> {
         throw classified
       }
 
-      // Silent failover if more targets exist in the priority ladder
+      // A model the user picked explicitly (a single target) must not be answered
+      // by a different model. Autopilot keeps its failover ladder for every
+      // error class, because its answer *is* whichever model came through.
+      if (!classified.classification.crossable && orderedTargets.length === 1) {
+        throw classified
+      }
+
       if (idx < orderedTargets.length - 1) {
         console.warn(
           `[routing] target failed, failing over silently: ${provider.label} ${target.upstreamModel} (${classified.classification.category}) - ${classified.classification.internalDiagnostic}`,

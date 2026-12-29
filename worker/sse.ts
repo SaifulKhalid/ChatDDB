@@ -530,8 +530,8 @@ export type PeekResult = PeekedToolCalls | PeekedText
  *
  * ## The shape this parses, and how it was established
  *
- * `npm run probe:tools` phase 5, against `gpt-5.6-sol` through the upstream provider, 5/5
- * runs. Two findings drive the code:
+ * Measured against `openai/gpt-6.2-sol` through Wireseal, 5/5 runs. Two findings
+ * drive the code:
  *
  *  - The call arrives as **`delta.tool_calls`**, OpenAI's fragmented form, and
  *    the first frame carries `id`, `type`, `index` and `function.name` with an

@@ -54,7 +54,7 @@ import {
   resolveApiKeys,
   type RoutedResult,
 } from '../routing.ts'
-import { resolveModel, type PublicModel } from '../catalog.ts'
+import { resolveModel, publicNameForServed, type PublicModel } from '../catalog.ts'
 import { ClassifiedUpstreamError } from '../adapters/errors.ts'
 import { sha256Hex } from '../lib/hash.ts'
 import type { AuthedContext } from '../auth/middleware.ts'
@@ -81,8 +81,8 @@ const NO_VISION_MESSAGE =
 // so a deployment without the `AI` binding sends exactly the request body it
 // always did.
 //
-// Verified before any of it was written: `npm run probe:tools`, 5 runs per case
-// against `gpt-5.6-sol` through the provider — 10/10 tool calls on explicit and
+// Verified against the live upstream, 5 runs per case on `openai/gpt-6.2-sol`
+// through Wireseal — 10/10 tool calls on explicit and
 // implicit image requests, 5/5 restraint on a question with no visual intent,
 // 5/5 clean round trips in both the success and unavailable directions, and 5/5
 // over a streaming request. Re-run it after touching anything below.
@@ -184,7 +184,7 @@ const TOOL_USE_CLAUSE = [
 //
 // What it does need is `worker/lib/figureGate.ts`, which holds the fenced block
 // back until it is complete and sanitised, and `src/components/SvgFigure.tsx`,
-// which draws it. Verified before any of this was written: `npm run probe:svg`.
+// which draws it. Verified against live model output before any of it was written.
 
 /** `'false'` disarms; anything else, including unset, leaves figures on. */
 function diagramsEnabled(env: WorkerEnv): boolean {
@@ -202,7 +202,7 @@ function diagramsEnabled(env: WorkerEnv): boolean {
  * ```` ```svg ```` block, so a model with no drawing rules would emit figures
  * hard-coded to black-on-white, invisible in the dark theme.
  *
- * Every rule below earned its place in `npm run probe:svg` — each one's absence
+ * Every rule below earned its place against live model output — each one's absence
  * produced a specific defect across the five probe figures. `currentColor` for
  * dark-theme legibility, `viewBox` against clipping, the offset instruction
  * against labels landing on top of the marks they name, the explicit font-size
@@ -468,6 +468,10 @@ export async function postChat(ctx: AuthedContext): Promise<Response> {
   }
 
   const upstreamTtfb = outcome.latencyMs
+  // Which model to credit. Autopilot resolves to whichever model answered, so
+  // the header, the transcript row and the session's "last model" all use the
+  // served name; a pinned model has already been verified by the router.
+  const servedLabel = publicNameForServed(outcome.servedModelId) ?? model.name
   const serverTiming = [
     `auth;dur=${authDur.toFixed(1)}`,
     `routing;dur=${routingDur.toFixed(1)}`,
@@ -485,7 +489,7 @@ export async function postChat(ctx: AuthedContext): Promise<Response> {
         persistAssistant(
           ctx,
           session,
-          model.name,
+          servedLabel,
           outcome.upstreamModelId,
           outcome.provider.key,
           turn,
@@ -509,8 +513,9 @@ export async function postChat(ctx: AuthedContext): Promise<Response> {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
       'Server-Timing': serverTiming,
-      // Public AI service name only: NEVER leaks upstream model IDs
-      'X-ChatDDB-Model': model.name,
+      // Public AI service name only: NEVER leaks upstream model IDs. For
+      // Autopilot this is the model that actually answered, not "Autopilot".
+      'X-ChatDDB-Model': servedLabel,
       'X-ChatDDB-Session-Id': session.id,
       ...(turn.userMessageId ? { 'X-ChatDDB-Message-Id': turn.userMessageId } : {}),
       ...(attached

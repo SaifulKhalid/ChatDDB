@@ -220,11 +220,11 @@ async function health(ctx: RequestContext): Promise<Response> {
     const value = key?.trim().replace(/^["']|["']$/g, '').replace(/^Bearer\s+/i, '').trim()
     return Boolean(value && value !== placeholder)
   }
-  const configured =
-    [ctx.env.AGENTROUTER_API_KEY, ctx.env.AGENTROUTER_API_KEY_2, ctx.env.AGENTROUTER_API_KEY_3]
-      .some((key) => hasConfiguredKey(key, 'sk-replace-me')) ||
-    [ctx.env.APINEX_API_KEY, ctx.env.APINEX_API_KEY_2, ctx.env.APINEX_API_KEY_3]
-      .some((key) => hasConfiguredKey(key, 'sk-replace-me'))
+  const configured = [
+    ctx.env.WIRESEAL_API_KEY,
+    ctx.env.WIRESEAL_API_KEY_2,
+    ctx.env.WIRESEAL_API_KEY_3,
+  ].some((key) => hasConfiguredKey(key, 'wsl-replace-me'))
 
   const [db, r2] = await Promise.all([dbReady(ctx.env.DB), bucketReady(ctx.env.FILES)])
 

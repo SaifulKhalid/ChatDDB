@@ -62,6 +62,8 @@ export interface PublicAiService {
   reasoning: boolean
   tools: boolean
   default: boolean
+  /** Set on the three entries the composer shows as one-tap buttons. */
+  headline?: 'autopilot' | 'chatgpt' | 'deepseek'
 }
 
 /** `POST /api/auth/session`. */
@@ -109,108 +111,12 @@ export interface CatalogModelInfo {
 
 export interface ProviderHealthResponse {
   providers: {
-    agentrouter: ProviderHealthInfo
-    apinex: ProviderHealthInfo
+    wireseal: ProviderHealthInfo
   }
   circuits: Record<string, CircuitBreakerInfo>
   models: CatalogModelInfo[]
 }
 
-/** Admin AI Service (legacy) */
-export interface AdminAiService {
-  id: string
-  key: string
-  public_name: string
-  description: string | null
-  capabilities: string
-  enabled: number
-  default_service: number
-  sort_order: number
-  created_at: number
-  updated_at: number
-}
-
-/** Admin API Provider */
-export interface AdminProvider {
-  id: string
-  key: string
-  label: string
-  adapter: string
-  baseUrl: string
-  maskedKey: string
-  hasKey: boolean
-  headers: Record<string, string> | null
-  timeoutMs: number
-  enabled: boolean
-  createdAt: number
-  updatedAt: number
-}
-
-/** Admin AI Route */
-export interface AdminRoute {
-  id: string
-  service_id: string
-  provider_id: string
-  upstream_model_id: string
-  priority: number
-  weight: number
-  enabled: number
-  capabilities: string | null
-  configuration: string | null
-  created_at: number
-  updated_at: number
-}
-
-export interface RouteHealthSummary {
-  route_id: string
-  consecutive_failures: number
-  circuit_until: number | null
-  last_latency_ms: number | null
-  last_error: string | null
-  last_error_type: string | null
-  last_check: number | null
-}
-
-export interface AdminServiceHealthRoute {
-  route: AdminRoute
-  provider: { id: string; key: string; label: string }
-  health: RouteHealthSummary | null
-  status: 'healthy' | 'failing' | 'circuit_broken'
-}
-
-export interface AdminServiceHealth {
-  service: AdminAiService
-  status: 'operational' | 'degraded' | 'down'
-  routes: AdminServiceHealthRoute[]
-}
-
-export interface AdminAiHealthResponse {
-  overallStatus: 'operational' | 'degraded' | 'down'
-  services: AdminServiceHealth[]
-  timestamp: number
-}
-
-export interface RouteVerificationReport {
-  routeId: string
-  serviceId: string
-  serviceName: string
-  providerId: string
-  providerLabel: string
-  upstreamModelId: string
-  priority: number
-  status: 'healthy' | 'failed'
-  latencyMs: number
-  lastCheck: number
-  error?: string
-}
-
-export interface VerifyAllReport {
-  timestamp: number
-  totalChecked: number
-  healthyCount: number
-  failedCount: number
-  results: RouteVerificationReport[]
-}
 
 /** `worker/db/files.ts` → `PublicFile`. */
 export interface PublicFile {

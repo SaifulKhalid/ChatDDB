@@ -2,7 +2,7 @@
 
 /**
  * Backend smoke test: drives `POST /api/chat` against the real Worker and the
- * real AgentRouter model, and asserts a completion comes back as SSE.
+ * real Wireseal model, and asserts a completion comes back as SSE.
  *
  * ## Why this is no longer a browser test
  *
@@ -12,7 +12,7 @@
  * moved down to the API, where a token is all that is needed.
  *
  * It also means this script cannot assert *progressive* rendering, and must not
- * try: AgentRouter buffers the whole completion and hands the Worker one large
+ * try: an upstream buffers the whole completion and hands the Worker one large
  * delta, so the typing effect is paced client-side in `src/lib/api.ts`. One
  * delta over the wire is the expected shape, not a regression.
  *
@@ -108,7 +108,7 @@ async function main() {
   const health = await fetch(`${BASE}/api/health`).then((r) => r.json())
   console.log('HEALTH:', JSON.stringify(health))
   if (!health.configured) {
-    console.error('FAIL: Worker has no AGENTROUTER_API_KEY — a chat request cannot reach the model.')
+    console.error('FAIL: Worker has no WIRESEAL_API_KEY — a chat request cannot reach the model.')
     process.exit(1)
   }
 

@@ -11,16 +11,13 @@
     "lint": "oxlint",
     "preview": "npm run build && wrangler dev --port 8787",
     "deploy": "npm run build && wrangler deploy",
-    "secret:agentrouter": "wrangler secret put AGENTROUTER_API_KEY",
-    "secret:apinex": "wrangler secret put APINEX_API_KEY",
+    "secret:wireseal": "wrangler secret put WIRESEAL_API_KEY",
     "secret:pollinations": "wrangler secret put POLLINATIONS_API_KEY",
     "secret:files": "wrangler secret put FILE_URL_SECRET",
     "secret:salt": "wrangler secret put IP_HASH_SALT",
     "db:migrate:local": "wrangler d1 migrations apply chatddb-f5-db --local",
     "db:migrate": "wrangler d1 migrations apply chatddb-f5-db --remote",
     "db:tables": "wrangler d1 execute chatddb-f5-db --local --command \"select name from sqlite_master where type='table' order by name\"",
-    "probe:vision": "node scripts/probe-vision.mjs",
-    "probe:tools": "node scripts/probe-tool-calling.mjs",
     "test:provider": "node --experimental-strip-types scripts/test-provider.mjs",
     "test:orchestration": "node --experimental-strip-types scripts/test-ai-orchestration.mjs",
     "smoke:failover": "node --experimental-strip-types scripts/smoke-failover.mjs",
@@ -39,8 +36,7 @@
     "smoke:figure-gate": "node scripts/smoke-figure-gate.mjs",
     "smoke:tool-peek": "node --experimental-strip-types scripts/smoke-tool-peek.mjs",
     "smoke:first-byte": "node --experimental-strip-types scripts/smoke-first-byte.mjs",
-    "smoke:sse-null": "node --experimental-strip-types scripts/smoke-sse-null-frame.mjs",
-    "probe:svg": "node scripts/probe-svg-diagrams.mjs"
+    "smoke:sse-null": "node --experimental-strip-types scripts/smoke-sse-null-frame.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

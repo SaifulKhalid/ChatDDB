@@ -168,12 +168,12 @@ async function main() {
       const res = await fetch(`${BASE}/api/admin/provider-health`, { headers: adminHeaders })
       if (!res.ok) throw new Error(`Status ${res.status}`)
       const body = await res.json()
-      if (!body.providers?.agentrouter || !body.providers?.apinex) {
-        throw new Error('Expected both agentrouter and apinex in provider health')
+      if (!body.providers?.wireseal) {
+        throw new Error('Expected the wireseal provider in provider health')
       }
       if (!Array.isArray(body.models)) throw new Error('Expected models array')
       if (typeof body.circuits !== 'object') throw new Error('Expected circuits object')
-      console.log(`    AgentRouter configured: ${body.providers.agentrouter.configured}, ApiNex configured: ${body.providers.apinex.configured}`)
+      console.log(`    Wireseal configured: ${body.providers.wireseal.configured}, routes: ${body.models?.length ?? 0}`)
     })
   } else {
     console.log('\n(Skipping authenticated admin tests — run with CHATDDB_TOKEN=<admin_token> to test)')
