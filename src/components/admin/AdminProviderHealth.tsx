@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { AlertTriangle, CheckCircle, RefreshCw, Server } from 'lucide-react'
 import { adminApi } from '../../lib/adminApi'
 import type { ProviderHealthResponse } from '../../lib/apiTypes'
-import { Activity, AlertTriangle, CheckCircle, RefreshCw, Server, Zap } from 'lucide-react'
+import { Badge, EmptyState, Panel, PanelHeader, Spinner } from './ui'
 
 export function AdminProviderHealth() {
   const [data, setData] = useState<ProviderHealthResponse | null>(null)
@@ -25,178 +26,152 @@ export function AdminProviderHealth() {
     loadHealth()
   }, [])
 
+  if (loading && !data) return <Spinner label="Checking providers…" />
+
+  const circuits = data ? Object.entries(data.circuits) : []
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-lg font-semibold text-ink">AI Provider Health</h2>
-          <p className="text-xs text-ink-2">
-            Single upstream (Wireseal) with per-model in-memory circuit breakers and pre-stream silent failover.
+    <div className="mx-auto max-w-4xl space-y-3 p-3 md:space-y-4 md:p-6">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-ink">AI providers</h2>
+          <p className="mt-0.5 text-xs text-ink-2">
+            One upstream, one key chain, per-model circuit breakers.
           </p>
         </div>
         <button
-          onClick={loadHealth}
+          onClick={() => void loadHealth()}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 self-start rounded-lg border border-line bg-surface-2 px-3 py-1.5 text-xs font-medium text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50"
+          className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-sm font-medium text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:opacity-50 md:h-9 md:text-xs"
         >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          <span>{loading ? 'Refreshing…' : 'Refresh Status'}</span>
+          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          <span className="hidden sm:inline">{loading ? 'Checking…' : 'Refresh'}</span>
         </button>
       </div>
 
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
-          <AlertTriangle size={16} />
-          <span>{error}</span>
-        </div>
+        <p className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-600 dark:text-red-400">
+          <AlertTriangle size={16} className="shrink-0" />
+          {error}
+        </p>
       )}
 
-      {/* Providers Grid */}
-      <div className="grid grid-cols-1 gap-4">
-        {data &&
-          (['wireseal'] as const).map((key) => {
-            const prov = data.providers[key]
-            const circuits = Object.entries(data.circuits).filter(([k]) => k.startsWith(`${key}:`))
-
-            return (
-              <div
-                key={key}
-                className="flex flex-col justify-between rounded-xl border border-line bg-surface-1 p-5 shadow-sm"
-              >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Server size={18} className="text-ink-2" />
-                      <h3 className="font-semibold text-ink">{prov.label}</h3>
-                    </div>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        prov.configured
-                          ? 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20'
-                          : 'bg-amber-500/10 text-amber-500 border border-amber-500/20'
-                      }`}
-                    >
-                      {prov.configured ? (
-                        <>
-                          <CheckCircle size={12} /> Configured ({prov.keysCount} key{prov.keysCount !== 1 ? 's' : ''})
-                        </>
-                      ) : (
-                        <>
-                          <AlertTriangle size={12} /> No Keys Set
-                        </>
-                      )}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1 text-xs text-ink-2">
-                    <div className="flex justify-between py-1 border-b border-line/50">
-                      <span>Base URL</span>
-                      <code className="text-ink font-mono">{prov.baseUrl}</code>
-                    </div>
-                    <div className="flex justify-between py-1 border-b border-line/50">
-                      <span>Wire Protocol</span>
-                      <span className="font-medium text-ink uppercase tracking-wider text-[11px]">
-                        Chat Completions API
-                      </span>
-                    </div>
-                    <div className="flex justify-between py-1">
-                      <span>Rotated Keys</span>
-                      <span className="font-mono text-ink">{prov.keysCount} active</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Breakers status for provider */}
-                <div className="mt-4 rounded-lg bg-surface-2 p-3 text-xs">
-                  <div className="flex items-center gap-1.5 font-medium text-ink mb-2">
-                    <Zap size={13} className="text-ink-2" />
-                    <span>Circuit Breakers</span>
-                  </div>
-                  {circuits.length === 0 ? (
-                    <p className="text-ink-2 italic">No active failures recorded in this isolate.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {circuits.map(([targetKey, cb]) => (
-                        <div key={targetKey} className="flex items-center justify-between font-mono text-[11px]">
-                          <span>{targetKey.split(':')[1]}</span>
-                          <span
-                            className={
-                              cb.isOpen
-                                ? 'text-red-500 font-semibold'
-                                : cb.consecutiveFailures > 0
-                                ? 'text-amber-500'
-                                : 'text-emerald-500'
-                            }
-                          >
-                            {cb.isOpen
-                              ? `TRIPPED (${Math.max(0, Math.round((cb.openUntil - Date.now()) / 1000))}s left)`
-                              : `${cb.consecutiveFailures} fail(s)`}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+      {data && (
+        <>
+          <Panel>
+            <PanelHeader
+              title={data.providers.wireseal.label}
+              hint="OpenAI-compatible chat completions"
+              action={
+                data.providers.wireseal.configured ? (
+                  <Badge tone="ok">
+                    <CheckCircle size={11} />
+                    {data.providers.wireseal.keysCount} key
+                    {data.providers.wireseal.keysCount === 1 ? '' : 's'}
+                  </Badge>
+                ) : (
+                  <Badge tone="warn">
+                    <AlertTriangle size={11} />
+                    no key
+                  </Badge>
+                )
+              }
+            />
+            <div className="space-y-1.5 px-4 pb-3">
+              <div className="flex items-center justify-between gap-3 border-b border-line/60 py-1.5 text-xs">
+                <span className="shrink-0 text-ink-2">Base URL</span>
+                <code className="truncate font-mono text-ink">{data.providers.wireseal.baseUrl}</code>
               </div>
-            )
-          })}
-      </div>
-
-      {/* Model Catalog & Fallover Ladders */}
-      <div className="rounded-xl border border-line bg-surface-1 p-5 shadow-sm space-y-4">
-        <div className="flex items-center gap-2">
-          <Activity size={18} className="text-ink-2" />
-          <h3 className="font-semibold text-ink">Catalog &amp; Failover Ladders</h3>
-        </div>
-        <p className="text-xs text-ink-2">
-          Model resolution is 100% static and reads zero D1 rows. Upstream failures fail over sequentially before the first byte is streamed to the user.
-        </p>
-
-        <div className="divide-y divide-line/60 rounded-lg border border-line bg-surface-2/40 overflow-hidden">
-          {data?.models.map((m) => (
-            <div key={m.publicKey} className="p-4 space-y-2">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                <div>
-                  <span className="font-semibold text-sm text-ink">{m.name}</span>
-                  <code className="ml-2 text-xs text-ink-2 font-mono">({m.publicKey})</code>
-                </div>
-                {m.description && <span className="text-xs text-ink-2">{m.description}</span>}
+              <div className="flex items-center justify-between gap-3 border-b border-line/60 py-1.5 text-xs">
+                <span className="shrink-0 text-ink-2">Protocol</span>
+                <span className="truncate text-ink">Chat completions</span>
               </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-xs font-medium text-ink-2">Priority Ladder:</span>
-                {m.targets.map((tgt, idx) => {
-                  const circuitKey = `${tgt.provider}:${tgt.upstreamModel}`
-                  const circuit = data.circuits[circuitKey]
-                  const isTripped = circuit?.isOpen
-
-                  return (
-                    <React.Fragment key={circuitKey + idx}>
-                      {idx > 0 && <span className="text-xs text-ink-2 font-bold">&rarr;</span>}
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs font-mono ${
-                          isTripped
-                            ? 'border-red-500/30 bg-red-500/10 text-red-500'
-                            : 'border-line bg-surface-1 text-ink'
-                        }`}
-                      >
-                        <span className="font-bold text-[10px] uppercase text-ink-2">{tgt.provider}</span>
-                        <span>{tgt.upstreamModel}</span>
-                        {isTripped && <span className="text-[10px] uppercase font-bold text-red-500">[Tripped]</span>}
-                      </span>
-                    </React.Fragment>
-                  )
-                })}
+              <div className="flex items-center justify-between gap-3 py-1.5 text-xs">
+                <span className="shrink-0 text-ink-2">Circuit breakers</span>
+                <span className="truncate text-ink">
+                  {circuits.length === 0 ? 'none tripped' : `${circuits.length} tracked`}
+                </span>
               </div>
             </div>
-          ))}
-        </div>
-      </div>
+            {circuits.length > 0 && (
+              <div className="mx-3 mb-3 rounded-xl border border-line bg-surface p-2.5 md:mx-4">
+                {circuits.map(([key, cb]) => (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-2 py-0.5 font-mono text-[11px]"
+                  >
+                    <span className="truncate">{key}</span>
+                    <span
+                      className={`shrink-0 ${
+                        cb.isOpen
+                          ? 'font-semibold text-red-600 dark:text-red-400'
+                          : cb.consecutiveFailures > 0
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                      }`}
+                    >
+                      {cb.isOpen
+                        ? `tripped · ${Math.max(0, Math.round((cb.openUntil - Date.now()) / 1000))}s`
+                        : `${cb.consecutiveFailures} fail`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
 
-      <div className="rounded-lg bg-surface-2 p-3 text-xs text-ink-2">
-        <strong>Note:</strong> Circuit breakers are maintained in-memory per Cloudflare Worker isolate. A tripped target recovers automatically after 60 seconds.
-      </div>
+          <Panel>
+            <PanelHeader
+              title="Models & failover"
+              hint="Targets are tried in order before the first token is sent"
+            />
+            <ul className="divide-y divide-line/60">
+              {data.models.map((m) => (
+                <li key={m.publicKey} className="px-4 py-3">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="text-sm font-semibold text-ink">{m.name}</span>
+                    <code className="font-mono text-[11px] text-ink-2">{m.publicKey}</code>
+                  </div>
+                  {m.description && (
+                    <p className="mt-0.5 text-xs text-ink-2">{m.description}</p>
+                  )}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {m.targets.map((tgt, idx) => {
+                      const key = `${tgt.provider}:${tgt.upstreamModel}`
+                      const isTripped = data.circuits[key]?.isOpen
+                      return (
+                        <span key={`${key}-${idx}`} className="flex items-center gap-1.5">
+                          {idx > 0 && <span className="text-xs text-ink-2">→</span>}
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 font-mono text-[11px] ${
+                              isTripped
+                                ? 'border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400'
+                                : 'border-line bg-surface text-ink'
+                            }`}
+                          >
+                            <span className="text-[10px] font-bold uppercase text-ink-2">
+                              {tgt.provider}
+                            </span>
+                            {tgt.upstreamModel}
+                          </span>
+                        </span>
+                      )
+                    })}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+
+          {data.models.length === 0 && <EmptyState title="No models in the catalogue" />}
+
+          <p className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-ink-2">
+            <Server size={13} className="mt-0.5 shrink-0" />
+            Breakers live in worker memory, so they are per-isolate and reset on deploy. A tripped
+            target retries by itself after 60 seconds.
+          </p>
+        </>
+      )}
     </div>
   )
 }

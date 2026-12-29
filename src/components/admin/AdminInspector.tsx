@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   Activity,
+  ChevronLeft,
   ExternalLink,
   Eye,
   FileCode,
   FileText,
   HardDrive,
   ImageIcon,
-  Loader2,
   MessageSquare,
   Search,
   ShieldAlert,
@@ -21,6 +22,20 @@ import {
   type AdminTranscript,
 } from '../../lib/adminApi'
 import { errorText } from '../../lib/apiClient'
+import {
+  Badge,
+  Disclosure,
+  EmptyState,
+  Panel,
+  Pager,
+  Spinner,
+  btnPrimary,
+  btnSecondary,
+  formatBytes,
+  formatDateTime,
+  inputClass,
+  selectClass,
+} from './ui'
 
 type View = 'activity' | 'sessions' | 'files' | 'transcript'
 
@@ -129,15 +144,15 @@ export function AdminInspector({ initialSessionId }: { initialSessionId?: string
   }, [initialSessionId, loadTranscript])
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-surface">
-      {/* Subnav tabs */}
-      <div className="flex items-center justify-between border-b border-line bg-surface-2/40 px-4 py-2.5">
-        <div className="flex items-center gap-1">
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Sub-nav. Scrolls horizontally rather than wrapping into a second row. */}
+      <div className="shrink-0 border-b border-line bg-surface-2/40 px-2 py-2 md:px-4">
+        <div className="-mx-1 flex items-center gap-1 overflow-x-auto px-1 [scrollbar-width:none]">
           {(
             [
-              { key: 'activity' as View, label: 'Audit Activity', icon: <Activity size={13} /> },
-              { key: 'sessions' as View, label: 'Conversations', icon: <MessageSquare size={13} /> },
-              { key: 'files' as View, label: 'Storage & Files', icon: <HardDrive size={13} /> },
+              { key: 'activity' as View, short: 'Activity', long: 'Audit activity', icon: <Activity size={14} /> },
+              { key: 'sessions' as View, short: 'Chats', long: 'Conversations', icon: <MessageSquare size={14} /> },
+              { key: 'files' as View, short: 'Files', long: 'Storage & files', icon: <HardDrive size={14} /> },
             ] as const
           ).map((v) => (
             <button
@@ -146,39 +161,44 @@ export function AdminInspector({ initialSessionId }: { initialSessionId?: string
                 setView(v.key)
                 setError(null)
               }}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              aria-label={v.long}
+              aria-current={view === v.key}
+              className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
                 view === v.key
-                  ? 'bg-ink text-surface shadow-sm'
+                  ? 'bg-ink text-surface'
                   : 'text-ink-2 hover:bg-surface-3 hover:text-ink'
               }`}
             >
               {v.icon}
-              <span>{v.label}</span>
+              <span className="md:hidden">{v.short}</span>
+              <span className="hidden md:inline">{v.long}</span>
             </button>
           ))}
           {(view === 'transcript' || transcript) && (
             <button
               onClick={() => setView('transcript')}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              aria-label="Transcript"
+              aria-current={view === 'transcript'}
+              className={`flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
                 view === 'transcript'
-                  ? 'bg-ink text-surface shadow-sm'
+                  ? 'bg-ink text-surface'
                   : 'text-ink-2 hover:bg-surface-3 hover:text-ink'
               }`}
             >
-              <Eye size={13} />
-              <span>Transcript</span>
+              <Eye size={14} />
+              Transcript
             </button>
           )}
         </div>
       </div>
 
       {error && (
-        <div className="mx-4 mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-500">
+        <p className="shrink-0 border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-600 dark:text-red-400">
           {error}
-        </div>
+        </p>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 md:p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto p-3 md:p-6">
         {view === 'activity' && (
           <ActivityView
             data={activity}
@@ -239,58 +259,37 @@ export function AdminInspector({ initialSessionId }: { initialSessionId?: string
   )
 }
 
-function Spinner() {
-  return (
-    <div className="flex flex-col items-center justify-center py-16 gap-2">
-      <Loader2 size={24} className="animate-spin text-ink-2" />
-      <p className="text-xs text-ink-2">Loading data…</p>
-    </div>
-  )
-}
-
-function Pager({
-  offset,
-  total,
-  onPage,
+/**
+ * Shared frame for the filters above each view.
+ *
+ * `submit` is rendered twice on purpose: beside the phone toggle, where the
+ * fields are collapsed and the button would otherwise take its own line, and
+ * inline once the fields are visible on desktop.
+ */
+function FilterBlock({
+  submit,
+  open,
+  onToggle,
+  activeCount,
+  children,
 }: {
-  offset: number
-  total: number
-  onPage: (offset: number) => void
+  submit: ReactNode
+  open: boolean
+  onToggle: (open: boolean) => void
+  activeCount: number
+  children: ReactNode
 }) {
-  if (total <= LIMIT) return null
   return (
-    <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-xs text-ink-2">
-      <span>
-        Showing {offset + 1}–{Math.min(offset + LIMIT, total)} of {total} records
-      </span>
-      <div className="flex items-center gap-2">
-        <button
-          disabled={offset === 0}
-          onClick={() => onPage(Math.max(0, offset - LIMIT))}
-          className="rounded-lg border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:bg-surface-3 disabled:opacity-30"
-        >
-          Previous
-        </button>
-        <button
-          disabled={offset + LIMIT >= total}
-          onClick={() => onPage(offset + LIMIT)}
-          className="rounded-lg border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:bg-surface-3 disabled:opacity-30"
-        >
-          Next
-        </button>
-      </div>
+    <div className="mb-3 flex flex-col gap-2 rounded-2xl border border-line bg-surface-2/40 p-2.5 md:flex-row md:flex-wrap md:items-center">
+      <Disclosure open={open} onToggle={onToggle} activeCount={activeCount} trailing={submit}>
+        {children}
+      </Disclosure>
+      <div className="hidden md:block">{submit}</div>
     </div>
   )
 }
 
-const FILTER_INPUT =
-  'rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink outline-none placeholder:text-ink-2 shadow-sm'
-const SEARCH_BUTTON =
-  'rounded-xl bg-ink px-4 py-2 text-xs font-medium text-surface hover:opacity-85 shadow-sm transition-opacity'
-
-// ---- Sub-views -----------------------------------------------------------
-
-// ---- Sub-views -----------------------------------------------------------
+// ---- Activity ------------------------------------------------------------
 
 function ActivityView({
   data,
@@ -322,148 +321,203 @@ function ActivityView({
   onPage: (offset: number) => void
 }) {
   const [expandedMetaId, setExpandedMetaId] = useState<string | null>(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const activeFilters = [userIdFilter, actionFilter, fromDate, toDate].filter(Boolean).length
 
   return (
-    <div className="space-y-4">
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface-2/40 p-3">
-        <input
-          placeholder="Filter by User ID…"
-          value={userIdFilter}
-          onChange={(e) => onUserIdChange(e.target.value)}
-          className={`min-w-[150px] flex-1 ${FILTER_INPUT}`}
-        />
-        <select
-          value={actionFilter}
-          onChange={(e) => onActionChange(e.target.value)}
-          className={FILTER_INPUT}
-        >
-          <option value="">All Action Types</option>
-          {(data?.actions ?? []).map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-        <div className="flex items-center gap-1">
+    <div>
+      <FilterBlock
+        submit={
+          <button onClick={onSearch} className={`${btnPrimary} shrink-0`}>
+            Search
+          </button>
+        }
+        open={filtersOpen}
+        onToggle={setFiltersOpen}
+        activeCount={activeFilters}
+      >
           <input
-            type="date"
-            aria-label="From date"
-            value={fromDate}
-            onChange={(e) => onFromChange(e.target.value)}
-            className={FILTER_INPUT}
+            placeholder="User ID"
+            aria-label="Filter by user ID"
+            value={userIdFilter}
+            onChange={(e) => onUserIdChange(e.target.value)}
+            className={`${inputClass} md:w-44`}
           />
-          <span className="text-xs text-ink-2">to</span>
-          <input
-            type="date"
-            aria-label="To date"
-            value={toDate}
-            onChange={(e) => onToChange(e.target.value)}
-            className={FILTER_INPUT}
-          />
-        </div>
-        <button onClick={onSearch} className={SEARCH_BUTTON}>
-          Search Logs
-        </button>
-      </div>
+          <select
+            value={actionFilter}
+            aria-label="Filter by action"
+            onChange={(e) => onActionChange(e.target.value)}
+            className={selectClass}
+          >
+            <option value="">All actions</option>
+            {(data?.actions ?? []).map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+          <div className="grid grid-cols-2 items-center gap-2 md:flex">
+            <input
+              type="date"
+              aria-label="From date"
+              value={fromDate}
+              onChange={(e) => onFromChange(e.target.value)}
+              className={inputClass}
+            />
+            <input
+              type="date"
+              aria-label="To date"
+              value={toDate}
+              onChange={(e) => onToChange(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+      </FilterBlock>
 
       {loading ? (
-        <Spinner />
+        <Spinner label="Loading audit log…" />
       ) : !data || data.activity.length === 0 ? (
-        <div className="rounded-2xl border border-line bg-surface p-12 text-center text-xs text-ink-2">
-          No audit activity found matching the criteria.
-        </div>
+        <EmptyState title="No audit activity found" hint="Widen the date range or clear the filters." />
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-sm">
-          <table className="w-full min-w-[640px] text-xs">
-            <thead>
-              <tr className="border-b border-line bg-surface-2 text-[11px] font-semibold text-ink-2">
-                <th className="px-4 py-3 text-left">Timestamp</th>
-                <th className="px-3 py-3 text-left">User</th>
-                <th className="px-3 py-3 text-left">Action</th>
-                <th className="px-3 py-3 text-left">IP Hash</th>
-                <th className="px-4 py-3 text-left">Event Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {data.activity.map((row) => {
-                const isExpanded = expandedMetaId === row.id
-                return (
-                  <tr key={row.id} className="transition-colors hover:bg-surface-2/60 align-top">
-                    <td className="whitespace-nowrap px-4 py-3 text-[11px] text-ink-2 font-mono">
-                      {new Date(row.timestamp).toLocaleString()}
-                    </td>
-                    <td className="px-3 py-3 font-medium text-ink">
-                      {row.user?.email ? (
-                        <div>
-                          <p className="truncate max-w-[160px] flex items-center gap-1">
-                            <span>{row.user.isGuest ? 'Guest User' : row.user.email}</span>
-                            {row.user.isGuest && (
-                              <span className="rounded bg-amber-500/10 px-1 py-0.2 text-[9px] text-amber-600 dark:text-amber-400">
-                                Guest
-                              </span>
-                            )}
-                          </p>
-                          <p className="font-mono text-[10px] text-ink-2 truncate max-w-[160px]">
-                            {row.user.id}
-                          </p>
-                        </div>
+        <>
+          <ul className="space-y-2 md:hidden">
+            {data.activity.map((row) => {
+              const isExpanded = expandedMetaId === row.id
+              return (
+                <li
+                  key={row.id}
+                  className="rounded-2xl border border-line bg-surface-2/50 p-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <Badge
+                      tone={
+                        row.severity === 'alert' ? 'danger' : row.severity === 'warn' ? 'warn' : 'neutral'
+                      }
+                    >
+                      {row.action}
+                    </Badge>
+                    <span className="ml-auto shrink-0 text-[11px] text-ink-2">
+                      {formatDateTime(row.timestamp)}
+                    </span>
+                  </div>
+                  <p className="mt-2 truncate text-xs text-ink">
+                    {row.user ? (
+                      row.user.isGuest ? (
+                        'Guest user'
                       ) : (
-                        <span className="text-ink-2 italic">System / Anonymous</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span
-                        className={`inline-flex items-center rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                          row.severity === 'alert'
-                            ? 'bg-red-500/10 text-red-500 border border-red-500/20'
-                            : row.severity === 'warn'
-                              ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
-                              : 'bg-surface-3 text-ink-2'
-                        }`}
+                        row.user.email
+                      )
+                    ) : (
+                      <span className="italic text-ink-2">System</span>
+                    )}
+                  </p>
+                  <div className="mt-1 flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-[11px] text-ink-2">
+                      {row.ipHash ? `ip ${row.ipHash}` : 'no ip'}
+                    </span>
+                    {row.metadata != null && (
+                      <button
+                        onClick={() => setExpandedMetaId(isExpanded ? null : row.id)}
+                        className="shrink-0 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink-2"
                       >
-                        {row.action}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 font-mono text-[10px] text-ink-2">
-                      {row.ipHash ? (
-                        <span className="rounded bg-surface-3 px-1.5 py-0.5">{row.ipHash}</span>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {row.metadata != null ? (
-                        <div>
-                          <button
-                            onClick={() => setExpandedMetaId(isExpanded ? null : row.id)}
-                            className="rounded bg-surface-3 px-2 py-0.5 text-[10px] font-medium text-ink hover:bg-surface-2"
-                          >
-                            {isExpanded ? 'Collapse JSON' : 'View Payload'}
-                          </button>
-                          {isExpanded && (
-                            <pre className="mt-2 max-h-48 overflow-auto rounded-xl border border-line bg-surface-2 p-2.5 font-mono text-[10px] text-ink-2">
-                              {JSON.stringify(row.metadata, null, 2)}
-                            </pre>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-ink-2">—</span>
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-          <div className="px-4 pb-3">
-            <Pager offset={offset} total={data.total} onPage={onPage} />
+                        {isExpanded ? 'Hide' : 'Payload'}
+                      </button>
+                    )}
+                  </div>
+                  {isExpanded && (
+                    <pre className="mt-2 max-h-48 overflow-auto rounded-xl border border-line bg-surface p-2.5 font-mono text-[11px] text-ink-2">
+                      {JSON.stringify(row.metadata, null, 2)}
+                    </pre>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+
+          <div className="hidden overflow-x-auto rounded-2xl border border-line bg-surface md:block">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-line bg-surface-2 text-[11px] font-semibold text-ink-2">
+                  <th className="px-4 py-3 text-left">When</th>
+                  <th className="px-3 py-3 text-left">User</th>
+                  <th className="px-3 py-3 text-left">Action</th>
+                  <th className="px-3 py-3 text-left">IP hash</th>
+                  <th className="px-4 py-3 text-left">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {data.activity.map((row) => {
+                  const isExpanded = expandedMetaId === row.id
+                  return (
+                    <tr key={row.id} className="align-top transition-colors hover:bg-surface-2/60">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-ink-2">
+                        {formatDateTime(row.timestamp)}
+                      </td>
+                      <td className="px-3 py-3">
+                        {row.user ? (
+                          <div className="min-w-0">
+                            <p className="flex items-center gap-1 truncate font-medium text-ink">
+                              {row.user.isGuest ? 'Guest user' : row.user.email}
+                              {row.user.isGuest && <Badge tone="guest">guest</Badge>}
+                            </p>
+                            <p className="max-w-[180px] truncate font-mono text-[10px] text-ink-2">
+                              {row.user.id}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="italic text-ink-2">System</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <Badge
+                          tone={
+                            row.severity === 'alert'
+                              ? 'danger'
+                              : row.severity === 'warn'
+                                ? 'warn'
+                                : 'neutral'
+                          }
+                        >
+                          {row.action}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-3 font-mono text-[10px] text-ink-2">
+                        {row.ipHash ?? '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        {row.metadata != null ? (
+                          <>
+                            <button
+                              onClick={() => setExpandedMetaId(isExpanded ? null : row.id)}
+                              className="rounded-lg border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink-2 hover:bg-surface-3"
+                            >
+                              {isExpanded ? 'Hide' : 'Payload'}
+                            </button>
+                            {isExpanded && (
+                              <pre className="mt-2 max-h-48 overflow-auto rounded-xl border border-line bg-surface-2 p-2.5 font-mono text-[10px] text-ink-2">
+                                {JSON.stringify(row.metadata, null, 2)}
+                              </pre>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-ink-2">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
-        </div>
+
+          <Pager offset={offset} total={data.total} limit={LIMIT} unit="event" onPage={onPage} />
+        </>
       )}
     </div>
   )
 }
+
+// ---- Conversations -------------------------------------------------------
 
 function SessionsView({
   data,
@@ -492,116 +546,149 @@ function SessionsView({
   onPage: (offset: number) => void
   onOpen: (id: string) => void
 }) {
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const activeFilters = [userIdFilter, search, includeDeleted ? '1' : ''].filter(Boolean).length
+
   return (
-    <div className="space-y-4">
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface-2/40 p-3">
-        <div className="flex flex-1 min-w-[200px] items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs shadow-sm">
-          <Search size={14} className="text-ink-2" />
+    <div>
+      <FilterBlock
+        submit={
+          <button onClick={onSearch} className={`${btnPrimary} shrink-0`}>
+            Search
+          </button>
+        }
+        open={filtersOpen}
+        onToggle={setFiltersOpen}
+        activeCount={activeFilters}
+      >
+          <div className="relative md:w-64">
+            <Search
+              size={15}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-2"
+            />
+            <input
+              placeholder="Conversation title"
+              aria-label="Search conversations"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              className={`${inputClass} pl-8`}
+            />
+          </div>
           <input
-            placeholder="Search conversation title…"
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            className="flex-1 bg-transparent outline-none text-ink placeholder:text-ink-2"
+            placeholder="User ID"
+            aria-label="Filter by user ID"
+            value={userIdFilter}
+            onChange={(e) => onUserIdChange(e.target.value)}
+            className={`${inputClass} md:w-44`}
           />
-        </div>
-        <input
-          placeholder="Filter by User ID…"
-          value={userIdFilter}
-          onChange={(e) => onUserIdChange(e.target.value)}
-          className={`min-w-[150px] ${FILTER_INPUT}`}
-        />
-        <label className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink-2 shadow-sm cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={includeDeleted}
-            onChange={(e) => onIncludeDeletedChange(e.target.checked)}
-            className="rounded text-accent"
-          />
-          <span>Include soft-deleted</span>
-        </label>
-        <button onClick={onSearch} className={SEARCH_BUTTON}>
-          Search Chats
-        </button>
-      </div>
+          <label className="flex h-10 items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm text-ink-2 md:h-9 md:text-xs">
+            <input
+              type="checkbox"
+              checked={includeDeleted}
+              onChange={(e) => onIncludeDeletedChange(e.target.checked)}
+              className="size-4 rounded accent-[var(--color-accent)]"
+            />
+            Include deleted
+          </label>
+      </FilterBlock>
 
       {loading ? (
-        <Spinner />
+        <Spinner label="Loading conversations…" />
       ) : !data || data.sessions.length === 0 ? (
-        <div className="rounded-2xl border border-line bg-surface p-12 text-center text-xs text-ink-2">
-          No conversations found matching query.
-        </div>
+        <EmptyState title="No conversations found" hint="Try a different title or clear the filters." />
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-sm">
-          <table className="w-full min-w-[640px] text-xs">
-            <thead>
-              <tr className="border-b border-line bg-surface-2 text-[11px] font-semibold text-ink-2">
-                <th className="px-4 py-3 text-left">Conversation</th>
-                <th className="px-3 py-3 text-left">User</th>
-                <th className="px-3 py-3 text-right">Messages</th>
-                <th className="px-3 py-3 text-left">Last Active</th>
-                <th className="px-3 py-3 text-left">Status</th>
-                <th className="px-4 py-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {data.sessions.map((s) => (
-                <tr key={s.id} className="transition-colors hover:bg-surface-2/60">
-                  <td className="px-4 py-3 max-w-sm">
-                    <p className="truncate font-semibold text-ink text-xs">{s.title}</p>
-                    <p className="font-mono text-[10px] text-ink-2">{s.id}</p>
-                  </td>
-                  <td className="px-3 py-3 text-ink-2">
-                    <p className="font-medium text-ink truncate max-w-[160px] flex items-center gap-1">
-                      <span>{s.user.isGuest ? 'Guest User' : s.user.email}</span>
-                      {s.user.isGuest && (
-                        <span className="rounded bg-amber-500/10 px-1 py-0.2 text-[9px] text-amber-600 dark:text-amber-400">
-                          Guest
-                        </span>
-                      )}
-                    </p>
-                    <p className="font-mono text-[10px] text-ink-2 truncate max-w-[160px]">
-                      {s.user.id}
-                    </p>
-                  </td>
-                  <td className="px-3 py-3 text-right font-medium text-ink tabular-nums">
-                    {s.messageCount}
-                  </td>
-                  <td className="px-3 py-3 text-[11px] text-ink-2 whitespace-nowrap">
-                    {new Date(s.updatedAt).toLocaleString()}
-                  </td>
-                  <td className="px-3 py-3">
+        <>
+          <ul className="space-y-2 md:hidden">
+            {data.sessions.map((s) => (
+              <li key={s.id}>
+                <button
+                  onClick={() => onOpen(s.id)}
+                  className="w-full rounded-2xl border border-line bg-surface-2/50 p-3 text-left active:bg-surface-3"
+                >
+                  <p className="line-clamp-2 text-sm font-semibold text-ink">{s.title}</p>
+                  <p className="mt-1 truncate text-xs text-ink-2">
+                    {s.user.isGuest ? 'Guest user' : s.user.email}
+                  </p>
+                  <div className="mt-2 flex items-center gap-3 border-t border-line/60 pt-2 text-[11px] text-ink-2">
+                    <span>{s.messageCount} msgs</span>
+                    <span>{formatDateTime(s.updatedAt)}</span>
                     {s.deletedAt ? (
-                      <span className="inline-flex rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-medium text-red-500">
-                        Deleted
-                      </span>
+                      <Badge tone="danger">deleted</Badge>
                     ) : (
-                      <span className="inline-flex rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                        Active
-                      </span>
+                      <Eye size={14} className="ml-auto shrink-0" />
                     )}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      onClick={() => onOpen(s.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-accent hover:text-accent shadow-sm"
-                    >
-                      <Eye size={12} />
-                      <span>Inspect</span>
-                    </button>
-                  </td>
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          <div className="hidden overflow-x-auto rounded-2xl border border-line bg-surface md:block">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-line bg-surface-2 text-[11px] font-semibold text-ink-2">
+                  <th className="px-4 py-3 text-left">Conversation</th>
+                  <th className="px-3 py-3 text-left">User</th>
+                  <th className="px-3 py-3 text-right">Messages</th>
+                  <th className="px-3 py-3 text-left">Last active</th>
+                  <th className="px-3 py-3 text-left">Status</th>
+                  <th className="px-4 py-3 text-right">Action</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="px-4 pb-3">
-            <Pager offset={offset} total={data.total} onPage={onPage} />
+              </thead>
+              <tbody className="divide-y divide-line">
+                {data.sessions.map((s) => (
+                  <tr
+                    key={s.id}
+                    onClick={() => onOpen(s.id)}
+                    className="cursor-pointer transition-colors hover:bg-surface-2/60"
+                  >
+                    <td className="max-w-sm px-4 py-3">
+                      <p className="truncate text-xs font-semibold text-ink">{s.title}</p>
+                      <p className="truncate font-mono text-[10px] text-ink-2">{s.id}</p>
+                    </td>
+                    <td className="px-3 py-3">
+                      <p className="flex max-w-[180px] items-center gap-1 truncate font-medium text-ink">
+                        {s.user.isGuest ? 'Guest user' : s.user.email}
+                        {s.user.isGuest && <Badge tone="guest">guest</Badge>}
+                      </p>
+                      <p className="max-w-[180px] truncate font-mono text-[10px] text-ink-2">
+                        {s.user.id}
+                      </p>
+                    </td>
+                    <td className="px-3 py-3 text-right tabular-nums text-ink">{s.messageCount}</td>
+                    <td className="whitespace-nowrap px-3 py-3 text-[11px] text-ink-2">
+                      {formatDateTime(s.updatedAt)}
+                    </td>
+                    <td className="px-3 py-3">
+                      {s.deletedAt ? (
+                        <Badge tone="danger">deleted</Badge>
+                      ) : (
+                        <Badge tone="ok">active</Badge>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        onClick={() => onOpen(s.id)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink hover:bg-surface-3"
+                      >
+                        <Eye size={12} />
+                        Inspect
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-        </div>
+
+          <Pager offset={offset} total={data.total} limit={LIMIT} unit="chat" onPage={onPage} />
+        </>
       )}
     </div>
   )
 }
+
+// ---- Storage & files -----------------------------------------------------
 
 function FilesView({
   data,
@@ -624,6 +711,7 @@ function FilesView({
 }) {
   const [fileText, setFileText] = useState<string | null>(null)
   const [loadingText, setLoadingText] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   async function viewFile(id: string) {
     try {
@@ -651,136 +739,174 @@ function FilesView({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Filters */}
-      <div className="flex items-center gap-2 rounded-2xl border border-line bg-surface-2/40 p-3">
-        <input
-          placeholder="Filter by User ID…"
-          value={userIdFilter}
-          onChange={(e) => onUserIdChange(e.target.value)}
-          className={`flex-1 ${FILTER_INPUT}`}
-        />
-        <button onClick={onSearch} className={SEARCH_BUTTON}>
-          Search Files
-        </button>
-      </div>
+    <div>
+      <FilterBlock
+        submit={
+          <button onClick={onSearch} className={`${btnPrimary} shrink-0`}>
+            Search
+          </button>
+        }
+        open={filtersOpen}
+        onToggle={setFiltersOpen}
+        activeCount={userIdFilter ? 1 : 0}
+      >
+          <input
+            placeholder="User ID"
+            aria-label="Filter by user ID"
+            value={userIdFilter}
+            onChange={(e) => onUserIdChange(e.target.value)}
+            className={`${inputClass} md:w-56`}
+          />
+      </FilterBlock>
 
-      {loading ? (
-        <Spinner />
-      ) : !data || data.files.length === 0 ? (
-        <div className="rounded-2xl border border-line bg-surface p-12 text-center text-xs text-ink-2">
-          No files stored in R2 bucket match query.
-        </div>
-      ) : (
-        <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-sm">
-          <table className="w-full min-w-[640px] text-xs">
-            <thead>
-              <tr className="border-b border-line bg-surface-2 text-[11px] font-semibold text-ink-2">
-                <th className="px-4 py-3 text-left">File</th>
-                <th className="px-3 py-3 text-left">Owner</th>
-                <th className="px-3 py-3 text-left">Type</th>
-                <th className="px-3 py-3 text-right">Size</th>
-                <th className="px-3 py-3 text-left">Status</th>
-                <th className="px-3 py-3 text-left">Extraction</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {data.files.map((f) => (
-                <tr key={f.id} className="transition-colors hover:bg-surface-2/60">
-                  <td className="px-4 py-3 max-w-xs">
-                    <div className="flex items-center gap-2">
-                      <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-ink">
-                        {f.type === 'image' ? <ImageIcon size={14} /> : <FileText size={14} />}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-ink" title={f.filename}>
-                          {f.filename}
-                        </p>
-                        <p className="font-mono text-[10px] text-ink-2">{f.id}</p>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-3 py-3 text-ink-2 truncate max-w-[160px]">
-                    <p className="font-medium text-ink truncate flex items-center gap-1">
-                      <span>{f.user.isGuest ? 'Guest User' : f.user.email}</span>
-                      {f.user.isGuest && (
-                        <span className="rounded bg-amber-500/10 px-1 py-0.2 text-[9px] text-amber-600 dark:text-amber-400">
-                          Guest
-                        </span>
-                      )}
-                    </p>
-                    <p className="font-mono text-[10px] text-ink-2 truncate">{f.user.id}</p>
-                  </td>
-                  <td className="px-3 py-3 font-mono uppercase text-[10px] text-ink-2">
-                    {f.type}
-                  </td>
-                  <td className="px-3 py-3 text-right tabular-nums font-medium text-ink">
-                    {formatBytes(f.size)}
-                  </td>
-                  <td className="px-3 py-3">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        f.uploadStatus === 'stored'
-                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                          : 'bg-surface-3 text-ink-2'
-                      }`}
-                    >
-                      {f.uploadStatus}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3 text-[11px] text-ink-2">
-                    {f.extractedChars != null
-                      ? `${f.extractedChars} chars / ${f.extractedPages ?? 0} pages`
-                      : f.processingStatus}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <div className="flex justify-end gap-1.5">
-                      <button
-                        onClick={() => void viewFile(f.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-3"
-                      >
-                        <ExternalLink size={12} />
-                        <span>View</span>
-                      </button>
-                      {f.type === 'pdf' && (
-                        <button
-                          onClick={() => void showText(f.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-3"
-                        >
-                          <FileCode size={12} />
-                          <span>Text</span>
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="px-4 pb-3">
-            <Pager offset={offset} total={data.total} onPage={onPage} />
-          </div>
-        </div>
-      )}
-
-      {loadingText && <Spinner />}
       {fileText && (
-        <div className="relative rounded-2xl border border-line bg-surface-2 p-4">
+        <div className="relative mb-3 rounded-2xl border border-line bg-surface-2 p-4">
           <button
             onClick={() => setFileText(null)}
-            className="absolute right-3 top-3 rounded-lg p-1 text-ink-2 hover:bg-surface-3 hover:text-ink"
+            aria-label="Close extracted text"
+            className="absolute right-2 top-2 flex size-8 items-center justify-center rounded-lg text-ink-2 hover:bg-surface-3 hover:text-ink"
           >
-            <X size={14} />
+            <X size={15} />
           </button>
           <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap font-mono text-xs text-ink-2">
             {fileText}
           </pre>
         </div>
       )}
+      {loadingText && <Spinner label="Extracting text…" />}
+
+      {loading ? (
+        <Spinner label="Loading files…" />
+      ) : !data || data.files.length === 0 ? (
+        <EmptyState title="No files stored" hint="Nothing in R2 matches this filter." />
+      ) : (
+        <>
+          <ul className="space-y-2 md:hidden">
+            {data.files.map((f) => (
+              <li key={f.id} className="rounded-2xl border border-line bg-surface-2/50 p-3">
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-ink">
+                    {f.type === 'image' ? <ImageIcon size={15} /> : <FileText size={15} />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-ink">{f.filename}</p>
+                    <p className="truncate text-[11px] text-ink-2">
+                      {formatBytes(f.size)} · {f.user.isGuest ? 'Guest user' : f.user.email}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <Badge tone={f.uploadStatus === 'stored' ? 'ok' : 'neutral'}>{f.uploadStatus}</Badge>
+                  {f.extractedChars != null ? (
+                    <Badge tone="neutral">
+                      {f.extractedChars} chars / {f.extractedPages ?? 0}p
+                    </Badge>
+                  ) : (
+                    <Badge tone={f.processingStatus === 'failed' ? 'danger' : 'neutral'}>
+                      {f.processingStatus}
+                    </Badge>
+                  )}
+                </div>
+                <div className="mt-2 flex gap-2">
+                  <button onClick={() => void viewFile(f.id)} className={`${btnSecondary} flex-1`}>
+                    <ExternalLink size={14} />
+                    View
+                  </button>
+                  {f.type === 'pdf' && (
+                    <button onClick={() => void showText(f.id)} className={`${btnSecondary} flex-1`}>
+                      <FileCode size={14} />
+                      Text
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          <div className="hidden overflow-x-auto rounded-2xl border border-line bg-surface md:block">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-line bg-surface-2 text-[11px] font-semibold text-ink-2">
+                  <th className="px-4 py-3 text-left">File</th>
+                  <th className="px-3 py-3 text-left">Owner</th>
+                  <th className="px-3 py-3 text-right">Size</th>
+                  <th className="px-3 py-3 text-left">Status</th>
+                  <th className="px-3 py-3 text-left">Extraction</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {data.files.map((f) => (
+                  <tr key={f.id} className="transition-colors hover:bg-surface-2/60">
+                    <td className="max-w-xs px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface-3 text-ink">
+                          {f.type === 'image' ? <ImageIcon size={14} /> : <FileText size={14} />}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-ink" title={f.filename}>
+                            {f.filename}
+                          </p>
+                          <p className="truncate font-mono text-[10px] text-ink-2">{f.id}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-3 py-3">
+                      <p className="flex max-w-[180px] items-center gap-1 truncate font-medium text-ink">
+                        {f.user.isGuest ? 'Guest user' : f.user.email}
+                        {f.user.isGuest && <Badge tone="guest">guest</Badge>}
+                      </p>
+                      <p className="max-w-[180px] truncate font-mono text-[10px] text-ink-2">
+                        {f.user.id}
+                      </p>
+                    </td>
+                    <td className="px-3 py-3 text-right font-medium tabular-nums text-ink">
+                      {formatBytes(f.size)}
+                    </td>
+                    <td className="px-3 py-3">
+                      <Badge tone={f.uploadStatus === 'stored' ? 'ok' : 'neutral'}>
+                        {f.uploadStatus}
+                      </Badge>
+                    </td>
+                    <td className="px-3 py-3 text-[11px] text-ink-2">
+                      {f.extractedChars != null
+                        ? `${f.extractedChars} chars / ${f.extractedPages ?? 0} pages`
+                        : f.processingStatus}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          onClick={() => void viewFile(f.id)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink hover:bg-surface-3"
+                        >
+                          <ExternalLink size={12} />
+                          View
+                        </button>
+                        {f.type === 'pdf' && (
+                          <button
+                            onClick={() => void showText(f.id)}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink hover:bg-surface-3"
+                          >
+                            <FileCode size={12} />
+                            Text
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <Pager offset={offset} total={data.total} limit={LIMIT} unit="file" onPage={onPage} />
+        </>
+      )}
     </div>
   )
 }
+
+// ---- Transcript ----------------------------------------------------------
 
 function TranscriptView({
   data,
@@ -791,69 +917,48 @@ function TranscriptView({
   loading: boolean
   onBack: () => void
 }) {
-  if (loading) return <Spinner />
-  if (!data)
-    return (
-      <div className="rounded-2xl border border-line bg-surface p-12 text-center text-xs text-ink-2">
-        No conversation transcript loaded.
-      </div>
-    )
+  if (loading) return <Spinner label="Loading transcript…" />
+  if (!data) return <EmptyState title="No transcript loaded" hint="Pick a conversation first." />
 
   return (
-    <div className="space-y-4 max-w-4xl mx-auto">
-      {/* Notice */}
-      <div className="flex items-center justify-between rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-700 dark:text-amber-400">
-        <div className="flex items-center gap-2">
-          <ShieldAlert size={16} />
-          <span>Opening this transcript was audited and logged server-side.</span>
-        </div>
-        <button
-          onClick={onBack}
-          className="rounded-lg border border-amber-500/30 bg-amber-500/20 px-2.5 py-1 font-medium hover:bg-amber-500/30"
-        >
-          Back to Conversations
+    <div className="mx-auto max-w-4xl space-y-3">
+      <div className="flex flex-col gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400 sm:flex-row sm:items-center sm:justify-between">
+        <span className="flex items-center gap-2">
+          <ShieldAlert size={16} className="shrink-0" />
+          Opening this transcript was audited and logged server-side.
+        </span>
+        <button onClick={onBack} className={`${btnSecondary} self-start sm:self-auto`}>
+          <ChevronLeft size={14} />
+          Back
         </button>
       </div>
 
-      {/* Header */}
-      <div className="rounded-2xl border border-line bg-surface-2 p-4">
+      <Panel className="p-4">
         <h2 className="text-base font-bold text-ink">{data.session.title}</h2>
         <p className="mt-1 text-xs text-ink-2">
-          User:{' '}
-          <strong className="text-ink">
-            {data.user?.isGuest ? 'Guest User' : (data.user?.name ?? data.user?.email ?? 'Deleted User')}
-          </strong>{' '}
-          ({data.user?.isGuest ? 'Guest account' : (data.user?.email ?? 'no email')}) · {data.messages.length} messages
-          {data.session.deletedAt && (
-            <span className="ml-2 rounded bg-red-500/10 px-1.5 py-0.5 text-red-500">
-              Soft Deleted
-            </span>
-          )}
+          {data.user?.isGuest ? 'Guest user' : (data.user?.name ?? data.user?.email ?? 'Deleted user')}
+          {!data.user?.isGuest && data.user?.email ? ` · ${data.user.email}` : ''} ·{' '}
+          {data.messages.length} messages
+          {data.session.deletedAt && <Badge tone="danger">soft deleted</Badge>}
         </p>
-      </div>
+      </Panel>
 
-      {/* Message stream bubbles */}
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         {data.messages.map((m) => (
           <div
             key={m.id}
-            className={`rounded-2xl border p-4 ${
-              m.role === 'user'
-                ? 'border-line bg-surface-2/60 ml-8'
-                : 'border-line bg-surface mr-8 shadow-sm'
+            className={`rounded-2xl border border-line p-3.5 ${
+              m.role === 'user' ? 'bg-surface-2/60' : 'bg-surface shadow-sm'
             }`}
           >
-            <div className="flex items-center justify-between mb-2">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-2">
-                {m.role === 'user' ? '👤 User' : '🤖 Assistant'}
+                {m.role === 'user' ? 'User' : 'Assistant'}
               </span>
-              <span className="text-[10px] text-ink-2 font-mono">
-                {new Date(m.createdAt).toLocaleString()}
-              </span>
+              <span className="font-mono text-[11px] text-ink-2">{formatDateTime(m.createdAt)}</span>
             </div>
 
-            {/* Plain text for safety */}
-            <p className="whitespace-pre-wrap break-words text-xs text-ink leading-relaxed">
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">
               {m.content}
             </p>
 
@@ -862,9 +967,9 @@ function TranscriptView({
                 {m.attachments.map((a) => (
                   <span
                     key={a.id}
-                    className="inline-flex items-center gap-1 rounded-lg bg-surface-3 px-2 py-1 text-[10px] text-ink"
+                    className="inline-flex items-center gap-1 rounded-lg bg-surface-3 px-2 py-1 text-[11px] text-ink"
                   >
-                    <FileText size={10} />
+                    <FileText size={11} />
                     {a.filename}
                   </span>
                 ))}
@@ -875,12 +980,11 @@ function TranscriptView({
               <p className="mt-2 text-[11px] font-medium text-red-500">Error: {m.error}</p>
             )}
 
-            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line/40 pt-2 text-[10px] text-ink-2 font-mono">
+            <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line/40 pt-2 font-mono text-[10px] text-ink-2">
               {m.model && <span className="rounded bg-surface-3 px-1.5 py-0.5">{m.model}</span>}
-              {m.tokens.total != null && (
+              {m.tokens?.total != null && (
                 <span>
-                  {m.tokens.total} tokens ({m.tokens.prompt ?? 0} prompt /{' '}
-                  {m.tokens.completion ?? 0} completion)
+                  {m.tokens.total} tokens ({m.tokens.prompt ?? 0} / {m.tokens.completion ?? 0})
                 </span>
               )}
             </div>
@@ -889,10 +993,4 @@ function TranscriptView({
       </div>
     </div>
   )
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }

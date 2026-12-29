@@ -23,6 +23,22 @@ ChatDDB is a React SPA plus a Cloudflare Worker API, deployed as one Worker
   In production they are Worker secrets, set with `npm run secret:wireseal`
   (or `npx wrangler secret put WIRESEAL_API_KEY --name chat`).
 
+## Admin panel
+
+- `src/components/admin/` holds the whole console: `AdminPanel` (shell, tabs,
+  overview), `AdminUsers`, `AdminInspector`, `AdminProviderHealth`.
+- Shared chrome — `Panel`, `StatTile`, `Badge`, `Pager`, `Spinner`, `Disclosure`,
+  `Avatar` and the `btn*` / `inputClass` constants — lives in `admin/ui.tsx`.
+  Use those instead of hand-rolled `bg-surface-1`/`divide-y` markup; several old
+  classes named tokens that do not exist and rendered invisible.
+- Mobile is the constraint: lists render as cards (`md:hidden`) and as tables from
+  `md` up, filters collapse into `Disclosure`, and the tab bar becomes a bottom
+  nav. Every pane owns its scrolling; do not wrap the panel in one page scroller.
+- `/preview.html` (dev only, `src/dev/admin-preview.tsx`) renders the panel against
+  canned responses with a stubbed `fetch`, so the console can be reviewed without
+  an admin login. It is not part of the build — `vite build` takes `index.html`
+  only — and its fixtures must be kept in step with `lib/adminApi.ts`.
+
 ## Deploy gotchas
 
 - `VITE_FIREBASE_*` values are public identifiers, not secrets, and must exist at
