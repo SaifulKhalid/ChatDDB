@@ -47,13 +47,37 @@ const WORDS = [
 const MIN_MS = 1600
 const MAX_MS = 2200
 
+/**
+ * Seconds after which the wait gets a number next to it, and after which the
+ * word stops changing.
+ *
+ * A timer answers "is it stuck?" with arithmetic instead of another adjective,
+ * which matters because the slow path is invisible from here: `routes/chat.ts`
+ * resolves an image tool call *before* opening the SSE response, so a picture
+ * turn shows this line for ten to fifteen seconds with nothing else on screen.
+ * Past `SETTLE_S` the cycling stops, because a word that changes at thirty
+ * seconds reads as activity that is not happening.
+ */
+const CLOCK_S = 4
+const SETTLE_S = 30
+
 export function ThinkingIndicator({ words = WORDS }: { words?: readonly string[] }) {
   const [index, setIndex] = useState(0)
+  const [elapsed, setElapsed] = useState(0)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => {
+    const started = Date.now()
+    const clock = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000)
+    return () => clearInterval(clock)
+  }, [])
 
   // Depends on `words.length`, not `words`: an inline array literal from a caller
   // would be a new identity every render and restart the cycle on each one.
+  const settled = elapsed >= SETTLE_S
+
   useEffect(() => {
+    if (settled) return
     const schedule = () => {
       timer.current = setTimeout(
         () => {
@@ -65,9 +89,9 @@ export function ThinkingIndicator({ words = WORDS }: { words?: readonly string[]
     }
     schedule()
     return () => clearTimeout(timer.current)
-  }, [words.length])
+  }, [words.length, settled])
 
-  const word = words[index % words.length] ?? words[0]
+  const word = settled ? 'Still working' : (words[index % words.length] ?? words[0])
 
   return (
     // `h-7` matches the line box of the first rendered paragraph, so the
@@ -86,6 +110,11 @@ export function ThinkingIndicator({ words = WORDS }: { words?: readonly string[]
       <span key={word} aria-hidden="true" className="thinking-word">
         {word}…
       </span>
+      {elapsed >= CLOCK_S && (
+        <span aria-hidden="true" className="tabular-nums text-xs text-ink-2/60">
+          {elapsed}s
+        </span>
+      )}
       <span className="sr-only">Generating response</span>
     </div>
   )

@@ -36,6 +36,9 @@
     "smoke:svg-sanitizer": "node scripts/smoke-svg-sanitizer.mjs",
     "smoke:figure-gate": "node scripts/smoke-figure-gate.mjs",
     "smoke:tool-peek": "node --experimental-strip-types scripts/smoke-tool-peek.mjs",
+    "smoke:titles": "node --experimental-strip-types scripts/smoke-titles.mjs",
+    "smoke:error-copy": "node --experimental-strip-types scripts/smoke-error-copy.mjs",
+    "smoke:title-on-error": "node --experimental-strip-types scripts/smoke-title-on-error.mjs",
     "smoke:first-byte": "node --experimental-strip-types scripts/smoke-first-byte.mjs",
     "smoke:sse-null": "node --experimental-strip-types scripts/smoke-sse-null-frame.mjs"
   },

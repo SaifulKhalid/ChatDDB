@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Download, Loader2, Pencil, RotateCcw } from 'lucide-react'
+import { Download, Loader2, Pencil, RotateCcw, TriangleAlert } from 'lucide-react'
 import type { Message } from '../types'
 import type { PublicFile } from '../lib/apiTypes'
 import { Logo } from './Logo'
@@ -15,6 +15,8 @@ interface MessageItemProps {
   /** True while any turn is generating — hides edit/regenerate affordances */
   busy: boolean
   onRegenerate?: () => void
+  /** Re-run the same turn on the default model. Absent while already on it. */
+  onRetryDefault?: () => void
   onEdit?: (id: string, content: string) => void
 }
 
@@ -258,10 +260,12 @@ function AssistantMessage({
   message,
   isLast,
   onRegenerate,
+  onRetryDefault,
 }: {
   message: Message
   isLast: boolean
   onRegenerate?: () => void
+  onRetryDefault?: () => void
 }) {
   const showActions = !message.streaming && (message.content.length > 0 || !!message.error)
   const generated = useMemo(
@@ -296,25 +300,51 @@ function AssistantMessage({
           <GeneratedImage key={file.id} file={file} />
         ))}
         {message.error && (
-          <div className="mt-2 space-y-1">
-            <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-500">
-              {message.error}
-            </p>
-            <p className="px-1 text-xs text-ink-2">
-              Try Autopilot, or pick another model, if you think something is wrong here.
-            </p>
+          <div className="mt-2 max-w-xl rounded-2xl border border-danger/30 bg-danger/5 px-3.5 py-3">
+            <div className="flex items-start gap-2.5">
+              <TriangleAlert size={15} className="mt-0.5 shrink-0 text-danger" />
+              <div className="min-w-0">
+                <p className="text-sm leading-relaxed text-ink">{message.error}</p>
+                {isLast && !message.streaming && (onRegenerate || onRetryDefault) && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    {onRegenerate && (
+                      <button
+                        type="button"
+                        onClick={onRegenerate}
+                        className="rounded-full bg-ink px-3 py-1.5 text-xs font-medium text-surface transition-opacity hover:opacity-85"
+                      >
+                        Try again
+                      </button>
+                    )}
+                    {onRetryDefault && (
+                      <button
+                        type="button"
+                        onClick={onRetryDefault}
+                        className="rounded-full border border-line px-3 py-1.5 text-xs font-medium text-ink-2 transition-colors hover:border-ink-2/40 hover:text-ink"
+                      >
+                        Retry with Autopilot
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         )}
         {showActions && (
+          // Visible by default where there is no hover to reveal it: on a phone
+          // the actions looked missing rather than hidden.
           <div
             className={`mt-1 flex items-center gap-0.5 transition-opacity ${
-              isLast ? 'opacity-100' : 'opacity-0 focus-within:opacity-100 group-hover:opacity-100'
+              isLast
+                ? 'opacity-100'
+                : 'opacity-100 md:opacity-0 md:focus-within:opacity-100 md:group-hover:opacity-100'
             }`}
           >
             {message.content.length > 0 && (
               <CopyButton text={message.content} label="Copy response" />
             )}
-            {isLast && onRegenerate && (
+            {isLast && onRegenerate && !message.error && (
               <button
                 onClick={onRegenerate}
                 className="rounded-lg p-1.5 text-ink-2 hover:bg-surface-3 hover:text-ink"
@@ -336,11 +366,17 @@ export const MessageItem = memo(function MessageItem({
   isLast,
   busy,
   onRegenerate,
+  onRetryDefault,
   onEdit,
 }: MessageItemProps) {
   return message.role === 'user' ? (
     <UserMessage message={message} busy={busy} onEdit={onEdit} />
   ) : (
-    <AssistantMessage message={message} isLast={isLast} onRegenerate={onRegenerate} />
+    <AssistantMessage
+      message={message}
+      isLast={isLast}
+      onRegenerate={onRegenerate}
+      onRetryDefault={onRetryDefault}
+    />
   )
 })

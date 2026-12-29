@@ -43,6 +43,8 @@ export const MAX_CLIENT_TEXT_CHARS = 2_000_000
 export interface ClientExtraction {
   text: string
   pages?: number
+  /** Page count of the whole document, so a capped read can say what it missed. */
+  totalPages?: number
 }
 
 /**
@@ -66,7 +68,7 @@ export function parseClientExtraction(raw: string | null): ClientExtraction | nu
     throw badRequest('The `extraction` field must be a JSON object.', 'invalid_extraction')
   }
 
-  const { text, pages } = parsed as { text?: unknown; pages?: unknown }
+  const { text, pages, totalPages } = parsed as { text?: unknown; pages?: unknown; totalPages?: unknown }
   if (typeof text !== 'string') {
     throw badRequest('`extraction.text` must be a string.', 'invalid_extraction')
   }
@@ -80,6 +82,10 @@ export function parseClientExtraction(raw: string | null): ClientExtraction | nu
   return {
     text: normaliseText(text),
     pages: typeof pages === 'number' && Number.isFinite(pages) && pages > 0 ? Math.floor(pages) : undefined,
+    totalPages:
+      typeof totalPages === 'number' && Number.isFinite(totalPages) && totalPages > 0
+        ? Math.floor(totalPages)
+        : undefined,
   }
 }
 
@@ -116,6 +122,7 @@ export async function storeExtraction(
       preview: null,
       chars: 0,
       pages: extraction.pages ?? null,
+      totalPages: extraction.totalPages ?? null,
       source,
       status: 'unsupported',
     }
@@ -131,6 +138,7 @@ export async function storeExtraction(
     preview: extraction.text.slice(0, PREVIEW_CHARS),
     chars: extraction.text.length,
     pages: extraction.pages ?? null,
+    totalPages: extraction.totalPages ?? null,
     source,
     status: 'done',
   }

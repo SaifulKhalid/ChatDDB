@@ -229,6 +229,44 @@ function extractError(chunk: UpstreamChunk): string | null {
   return null
 }
 
+/** Model and vendor ids the reader should never see, in any error copy. */
+const VENDOR_ID =
+  /\b(gpt|chatgpt|o[1-9](?:-[\w.-]+)?|claude|deepseek\w*|gemini\w*|gemma\w*|llama\w*|qwen\w*|kimi\w*|mistral\w*|grok\w*|glm\w*|openai|anthropic|@cf\/[\w./-]+)\b/i
+
+/**
+ * Rewrites gateway error copy into something the reader can act on.
+ *
+ * Upstream errors are written for the account holder, not for the person in the
+ * chat. Production stores "Billing verification failed. Please check your payment
+ * method." against a student's turn, and other frames name the upstream model
+ * outright ("GPT-5.3 service is temporarily unavailable") — an id the rest of
+ * this Worker is careful never to leak. HTTP failures already go through
+ * `adapters/errors.ts`; this is the same scrub for the failures that arrive
+ * inside a stream, after a successful response has already begun.
+ */
+function sanitizeUpstreamError(message: string, serviceName: string): string {
+  const text = message.replace(/\s+/g, ' ').trim().slice(0, 300)
+  if (!text) return `${serviceName} is temporarily unavailable. Please try again.`
+  if (/billing|payment|wallet|balance|subscription|credit/i.test(text)) {
+    return `${serviceName} is unavailable right now. Try another model, or try again in a few minutes.`
+  }
+  if (/quota|budget|allowance|rate limit|too many requests/i.test(text)) {
+    return `${serviceName} has reached its limit for now. Try another model, or come back a little later.`
+  }
+  if (/configuration|credential|unauthori[sz]ed|forbidden|api[ _-]?key/i.test(text)) {
+    return `${serviceName} is unavailable right now. Try another model.`
+  }
+  if (/temporarily unavailable|service is unavailable|overloaded/i.test(text)) {
+    return `${serviceName} is temporarily unavailable. Please try again shortly.`
+  }
+  // Anything still naming a model or a vendor would break the one rule this
+  // Worker keeps everywhere else: the reader sees the service they picked.
+  return VENDOR_ID.test(text)
+    ? `${serviceName} is unavailable right now. Try another model.`
+    : text
+}
+
+
 /**
  * Did this chunk carry reasoning and nothing else?
  *
@@ -295,6 +333,7 @@ async function pumpEventStream(
   body: ReadableStream<Uint8Array>,
   out: WritableStreamDefaultWriter<Uint8Array>,
   sink: Sink,
+  serviceName: string,
 ): Promise<void> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
@@ -316,7 +355,8 @@ async function pumpEventStream(
     const chunk = parseChunk(payload)
     if (!chunk) return false
 
-    const err = extractError(chunk)
+    const missing = extractError(chunk)
+    const err = missing === null ? null : sanitizeUpstreamError(missing, serviceName)
     if (err) {
       sink.error = err
       sink.finishReason = 'error'
@@ -406,6 +446,7 @@ async function pumpJsonBody(
   res: Response,
   out: WritableStreamDefaultWriter<Uint8Array>,
   sink: Sink,
+  serviceName: string,
 ): Promise<void> {
   try {
     // Via text, not `res.json()`: a body of `null` parses to null, and the same
@@ -418,7 +459,8 @@ async function pumpJsonBody(
       await out.write(errorFrame(message, 'empty_completion'))
       return
     }
-    const err = extractError(chunk)
+    const missing = extractError(chunk)
+    const err = missing === null ? null : sanitizeUpstreamError(missing, serviceName)
     if (err) {
       sink.error = err
       sink.finishReason = 'error'
@@ -466,6 +508,8 @@ export function toClientStream(
   res: Response,
   onComplete?: StreamTap,
   onFirstByte?: () => void,
+  /** Public service name, for the error copy the reader ends up seeing. */
+  serviceName = 'AI service',
 ): ReadableStream<Uint8Array> {
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>()
   const writer = writable.getWriter()
@@ -485,9 +529,9 @@ export function toClientStream(
       await writer.write(commentFrame('chatddb stream open'))
       fireFirstByte()
       if (isEventStream && res.body) {
-        await pumpEventStream(res.body, writer, sink)
+        await pumpEventStream(res.body, writer, sink, serviceName)
       } else {
-        await pumpJsonBody(res, writer, sink)
+        await pumpJsonBody(res, writer, sink, serviceName)
       }
       await writer.write(doneFrame())
     } catch (err) {

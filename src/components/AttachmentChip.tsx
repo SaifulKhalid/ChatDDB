@@ -89,7 +89,12 @@ function subtitle(remote: PublicFile | undefined, file: File): string {
   if (remote?.type !== 'pdf') return size
   if (remote.processingStatus === 'done') {
     const pages = remote.extractedPages
-    return pages ? `${size} · ${pages} page${pages !== 1 ? 's' : ''}` : size
+    if (!pages) return size
+    const total = remote.totalPages ?? null
+    // A capped read is not the document. Saying "50 pages" for a 120-page book
+    // is how a question about chapter seven gets answered from chapter one.
+    if (total && total > pages) return `${size} · first ${pages} of ${total} pages`
+    return `${size} · ${pages} page${pages !== 1 ? 's' : ''}`
   }
   if (remote.processingStatus === 'pending') return `${size} · extracting text…`
   return `${size} · text not extracted`

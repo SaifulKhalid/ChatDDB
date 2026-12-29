@@ -17,6 +17,8 @@ const MAX_CHARS = 1_500_000
 export interface Extraction {
   text: string
   pages: number
+  /** The document's own page count, so a capped read can say what it skipped. */
+  totalPages: number
 }
 
 /**
@@ -35,7 +37,8 @@ export async function extractPdfText(file: File): Promise<Extraction | null> {
     // `public/_headers` does grant is what v6's WASM image decoders want; text
     // extraction never reaches them, but the grant keeps them from throwing.
     const doc = await pdfjs.getDocument({ data }).promise
-    const pages = Math.min(doc.numPages, MAX_PAGES)
+    const totalPages = doc.numPages
+    const pages = Math.min(totalPages, MAX_PAGES)
     const out: string[] = []
     let chars = 0
 
@@ -50,7 +53,7 @@ export async function extractPdfText(file: File): Promise<Extraction | null> {
     }
 
     await doc.loadingTask.destroy()
-    return { text: out.join('').slice(0, MAX_CHARS), pages }
+    return { text: out.join('').slice(0, MAX_CHARS), pages, totalPages }
   } catch {
     return null
   }

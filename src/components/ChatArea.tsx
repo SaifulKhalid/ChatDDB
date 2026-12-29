@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown } from 'lucide-react'
+import { ArrowDown, FileText, Image as ImageIcon, Sigma, Waypoints } from 'lucide-react'
 import type { Conversation } from '../types'
 import type { PublicAiService } from '../lib/apiTypes'
 import { MessageItem } from './MessageItem'
@@ -10,8 +10,11 @@ interface ChatAreaProps {
   conversation: Conversation | null
   streaming: boolean
   onRegenerate: () => void
+  /** Re-run the failed turn on Autopilot. Omitted while Autopilot is selected. */
+  onRetryDefault?: () => void
   onEditMessage: (id: string, content: string) => void
-  onSuggestion: (text: string) => void
+  /** `behavior` is the tile's: send now, prefill, or prefill and open the picker. */
+  onSuggestion: (text: string, behavior?: 'send' | 'attach' | 'compose') => void
   /** The full catalogue — shown as the dropdown at the top of the chat. */
   services?: PublicAiService[]
   /** `null` means the catalogue's default entry (Autopilot). */
@@ -20,23 +23,64 @@ interface ChatAreaProps {
 }
 
 // Kept at four so the sm:grid-cols-2 grid stays a clean 2x2 with no orphan tile.
-// The picture entry replaced "Summarize text" (the weakest of the four — it
-// overlapped "Explain a concept") because implicit image generation is the one
-// capability users don't believe exists: the model calls generate_image off a
-// plain description, but nothing in the UI said so, so people hunted for a
-// button or gave up. The prompt deliberately contains no "generate"/"draw" verb
-// — the tile only teaches its lesson if the example is ordinary language.
-const SUGGESTIONS = [
-  { title: 'Explain a concept', prompt: 'Explain how databases index data, in simple terms.' },
-  { title: 'Write some code', prompt: 'Write a TypeScript function that debounces another function.' },
-  { title: 'Brainstorm ideas', prompt: 'Brainstorm five names for a weekend coding project.' },
-  { title: 'Describe a picture', prompt: 'A fluffy orange cat asleep on a sunny windowsill.' },
+//
+// These were generic developer prompts ("Explain how databases index data",
+// "TypeScript debounce", "weekend project names") and they were the whole of
+// onboarding: production shows 53 of 721 user messages are one of those four
+// strings, verbatim. Meanwhile a third of real sessions are a lab manual, a
+// photo of a question paper, or a PDF — none of which the tiles hinted at, so
+// the first thing a new reader learned was that this is a coding chatbot.
+//
+// Each tile now names a thing the audience actually does. Two of them are
+// attach-first: they prefill the composer and open the file picker, because a
+// tile that only sends text cannot teach the upload path that carries most of
+// the product's value. "Solve step by step" prefills without attaching so the
+// reader can paste their own numbers before sending.
+type Starter = {
+  icon: typeof ImageIcon
+  title: string
+  hint: string
+  prompt: string
+  behavior: 'send' | 'attach' | 'compose'
+}
+
+const SUGGESTIONS: readonly Starter[] = [
+  {
+    icon: ImageIcon,
+    title: 'Explain a photo',
+    hint: 'A question paper, a slide, or a circuit diagram.',
+    prompt: 'Explain what this image shows, step by step and in simple words.',
+    behavior: 'attach',
+  },
+  {
+    icon: FileText,
+    title: 'Summarise a PDF',
+    hint: 'Lecture notes, a lab manual, a question bank.',
+    prompt: 'Summarise this document and list the key points I should remember.',
+    behavior: 'attach',
+  },
+  {
+    icon: Sigma,
+    title: 'Solve step by step',
+    hint: 'Every line of working, not just the answer.',
+    prompt: 'Solve this step by step, showing every line of working:\n\n',
+    behavior: 'compose',
+  },
+  {
+    icon: Waypoints,
+    title: 'Draw a diagram',
+    hint: 'Signal-flow graphs, Nyquist plots, control loops.',
+    prompt:
+      'Draw a labelled signal-flow graph for a system with two forward paths and one feedback loop.',
+    behavior: 'send',
+  },
 ]
 
 export function ChatArea({
   conversation,
   streaming,
   onRegenerate,
+  onRetryDefault,
   onEditMessage,
   onSuggestion,
   services,
@@ -85,28 +129,43 @@ export function ChatArea({
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {modelBar}
-        <div className="flex flex-1 flex-col items-center justify-center gap-8 overflow-y-auto px-4 py-8">
-          <div className="flex flex-col items-center gap-3 text-center">
-            <Logo size={48} />
-            <h1 className="text-[1.7rem] font-semibold tracking-tight md:text-[1.9rem]">
-              How can I help you today?
+        <div className="flex flex-1 flex-col items-center justify-center gap-9 overflow-y-auto px-4 py-10">
+          <div className="empty-aura flex flex-col items-center gap-3 text-center">
+            <div className="rounded-2xl bg-surface p-2.5 ring-1 ring-line">
+              <Logo size={44} />
+            </div>
+            <h1 className="text-balance text-[1.7rem] font-semibold tracking-tight md:text-[2rem]">
+              What are we working on?
             </h1>
-            <p className="max-w-md text-sm text-ink-2">Ask anything — code, math, diagrams, or describe a picture and watch it appear.</p>
+            <p className="max-w-sm text-sm leading-relaxed text-ink-2">
+              Ask anything — or drop in a lab manual, a slide, or a photo of the question.
+            </p>
           </div>
           <div className="grid w-full max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2">
-            {SUGGESTIONS.map((s) => (
+            {SUGGESTIONS.map(({ icon: Icon, title, hint, prompt, behavior }) => (
               <button
-                key={s.title}
-                onClick={() => onSuggestion(s.prompt)}
-                className="rounded-2xl border border-line bg-surface px-4 py-3.5 text-left shadow-sm transition-colors hover:bg-surface-2 hover:border-ink-2/20"
+                key={title}
+                onClick={() => onSuggestion(prompt, behavior)}
+                className="group/tile flex items-start gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-md"
               >
-                <span className="block text-sm font-medium">{s.title}</span>
-                <span className="mt-1 block truncate text-xs leading-relaxed text-ink-2">
-                  {s.prompt}
+                <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-surface-3 text-ink-2 transition-colors group-hover/tile:bg-accent/10 group-hover/tile:text-accent">
+                  <Icon size={16} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">{title}</span>
+                  <span className="mt-0.5 block text-xs leading-relaxed text-ink-2">{hint}</span>
                 </span>
               </button>
             ))}
           </div>
+          {/* Keyboard advice is desktop advice; on a phone it is just noise. */}
+          <p className="hidden items-center gap-1.5 text-[11px] text-ink-2 sm:flex">
+            <kbd className="rounded border border-line px-1.5 py-0.5 font-sans">Enter</kbd> to send
+            <span className="text-ink-2/50">·</span>
+            <kbd className="rounded border border-line px-1.5 py-0.5 font-sans">Shift</kbd>+
+            <kbd className="rounded border border-line px-1.5 py-0.5 font-sans">Enter</kbd> for a new
+            line
+          </p>
         </div>
       </div>
     )
@@ -129,6 +188,7 @@ export function ChatArea({
                 isLast={i === messages.length - 1 && m.role === 'assistant'}
                 busy={streaming}
                 onRegenerate={streaming ? undefined : onRegenerate}
+                onRetryDefault={streaming ? undefined : onRetryDefault}
                 onEdit={onEditMessage}
               />
             ))}

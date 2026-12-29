@@ -291,6 +291,27 @@ export function retitleStmt(id: string, title: string) {
   )
 }
 
+/**
+ * Statement that claims a placeholder name from the reader's own first words.
+ *
+ * Narrower than `retitleStmt` on purpose: it fires only while the title is still
+ * the placeholder written at creation, so a later turn cannot rename a chat
+ * someone is already reading in the sidebar. It is emitted with the *user*
+ * message rather than the reply, because a first turn that fails has no reply to
+ * name the chat after -- 69 of the 132 untitled sessions in production were
+ * exactly that, and the question is always available, always theirs, and a
+ * better index than a paraphrase of the answer.
+ */
+export function claimTitleStmt(id: string, title: string, now = Date.now()) {
+  return stmt(
+    `UPDATE chat_sessions SET title = ?, title_source = 'auto', updated_at = ?
+      WHERE id = ? AND title_source = 'placeholder'`,
+    title,
+    now,
+    id,
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Import of pre-Phase-2 localStorage history
 // ---------------------------------------------------------------------------

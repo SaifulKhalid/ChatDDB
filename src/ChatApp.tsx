@@ -51,6 +51,8 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
   const [notice, setNotice] = useState<string | null>(null)
   const [importPrompt, setImportPrompt] = useState<Conversation[] | null>(null)
   const [pending, setPending] = useState<PendingAttachment[]>([])
+  /** Text handed to the composer by an empty-state tile. Cleared once applied. */
+  const [draft, setDraft] = useState<{ id: number; text: string; attach?: boolean } | null>(null)
   const [imageMode, setImageMode] = useState(false)
   const [guestBannerDismissed, setGuestBannerDismissed] = useState(
     () => sessionStorage.getItem('chatddb_guest_banner_dismissed') === 'true',
@@ -169,7 +171,10 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
   type TurnInput =
     | { kind: 'send'; content: string; attachments?: string[] }
     | { kind: 'edit'; content: string; replaceFromMessageId: string }
-    | { kind: 'regenerate' }
+    /** `model` overrides the picker for this turn only — the error card's
+     *  "Retry with Autopilot" needs it, since `setModel(null)` has not landed in
+     *  this closure by the time the request is built. */
+    | { kind: 'regenerate'; model?: string | null }
 
   async function runTurn(input: TurnInput) {
     if (streaming) return
@@ -257,6 +262,10 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
     let raf: number | null = null
     let scheduled = false
 
+    // The session is named before the first token leaves the Worker, so the
+    // sidebar does not read "New chat" for the length of a long answer.
+    void refreshTitleIfPlaceholder(sid)
+
     const flush = () => {
       scheduled = false
       raf = null
@@ -277,13 +286,14 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       // `model` rides on all three kinds, regenerate included: re-rolling a reply
       // under the model now selected is the point of picking one. Omitted for
       // Auto, and an omitted field is what the Worker reads as "you choose".
+      const chosenModel = input.kind === 'regenerate' && input.model !== undefined ? input.model : model
       const req: ChatRequest = {
         ...(input.kind === 'regenerate'
           ? { sessionId: sid, regenerate: true }
           : input.kind === 'edit'
             ? { sessionId: sid, content: input.content, replaceFromMessageId: input.replaceFromMessageId }
             : { sessionId: sid, content: input.content, attachments: input.attachments }),
-        ...(model ? { service: model, model } : {}),
+        ...(chosenModel ? { service: chosenModel, model: chosenModel } : {}),
       }
 
       for await (const delta of streamChat(req, ctrl.signal, (meta) => {
@@ -345,8 +355,11 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
       }
     } catch (err) {
       const msg = ctrl.signal.aborted ? undefined : errorText(err)
-      // A 429 is transient; say so, otherwise the message reads like a hard failure.
-      if (msg) setError(isRateLimit(err) ? `${msg} Try again shortly.` : msg)
+      // The failed turn gets the message in its own bubble, with the retry
+      // buttons; a banner repeating it just says it twice. The banner is for the
+      // one case a bubble cannot cover: an answer that stopped mid-sentence, so
+      // what is on screen needs explaining above it.
+      if (msg && acc) setError(isRateLimit(err) ? `${msg} Try again shortly.` : msg)
       setMessages(sid, (m) => m.map((x) =>
         x.streaming ? { ...x, streaming: false, error: acc ? undefined : (msg ?? 'Stopped.') } : x))
     } finally {
@@ -443,15 +456,15 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
   }
 
   /**
-   * Picks up the model-generated title after the first exchange.
+   * Picks up the name the Worker claimed from the first message.
    *
-   * The Worker names a session in `waitUntil`, which by definition runs *after*
-   * the stream closes — and naming costs an upstream call of its own. So a
-   * single fetch on stream end almost always loses the race. This retries on a
-   * widening delay instead, covering the titler's own 20s ceiling, and stops the
-   * moment the title changes or the session stops being a placeholder.
+   * The claim is in the same D1 batch as the message insert, so it is committed
+   * before the response opens and one short fetch is normally enough. The
+   * retries cover a read that lands a few hundred milliseconds behind; they used
+   * to be measured in seconds because naming used to happen in `waitUntil`,
+   * after the stream closed.
    */
-  const TITLE_POLL_DELAYS_MS = [1_200, 2_500, 5_000, 9_000, 15_000]
+  const TITLE_POLL_DELAYS_MS = [250, 800, 2_000]
 
   async function refreshTitleIfPlaceholder(sid: string) {
     const before = latest.current.conversations.find((x) => x.id === sid)
@@ -729,8 +742,23 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
           conversation={active}
           streaming={streaming}
           onRegenerate={() => void runTurn({ kind: 'regenerate' })}
+          onRetryDefault={
+            model
+              ? () => {
+                  // Switching is part of the offer, not a hidden side effect:
+                  // the picker moves to Autopilot so the next turn stays there.
+                  setModel(null)
+                  saveModelChoice(null)
+                  void runTurn({ kind: 'regenerate', model: null })
+                }
+              : undefined
+          }
           onEditMessage={(id, content) => void runTurn({ kind: 'edit', content, replaceFromMessageId: id })}
-          onSuggestion={(text) => void runTurn({ kind: 'send', content: text })}
+          onSuggestion={(text, behavior) =>
+            behavior === 'send' || !behavior
+              ? void runTurn({ kind: 'send', content: text })
+              : setDraft({ id: Date.now(), text, attach: behavior === 'attach' })
+          }
           services={services}
           model={model}
           onModelChange={(id) => { setModel(id); saveModelChoice(id) }}
@@ -739,6 +767,8 @@ export function ChatApp({ theme, onToggleTheme }: { theme: Theme; onToggleTheme:
         <Composer
           disabled={loadingTranscript}
           streaming={streaming}
+          draft={draft}
+          onDraftUsed={() => setDraft(null)}
           onSend={(text, attachmentIds) =>
             imageMode
               ? void runImageTurn(text)

@@ -40,6 +40,8 @@ export interface FileRow {
   extracted_text_preview: string | null
   extracted_chars: number | null
   extracted_pages: number | null
+  /** Total pages in the document, when the extractor could see them. */
+  total_pages: number | null
   extraction_source: ExtractionSource | null
   origin: FileOrigin
   gen_prompt: string | null
@@ -57,6 +59,8 @@ export interface PublicFile {
   processingStatus: ProcessingStatus
   extractedChars: number | null
   extractedPages: number | null
+  /** Larger than `extractedPages` when the page ceiling cut the document short. */
+  totalPages: number | null
   extractionSource: ExtractionSource | null
   /** Drives full-size rendering in the transcript instead of a chip. */
   origin: FileOrigin
@@ -78,6 +82,7 @@ export function toPublicFile(row: FileRow): PublicFile {
     processingStatus: row.processing_status,
     extractedChars: row.extracted_chars,
     extractedPages: row.extracted_pages,
+    totalPages: row.total_pages ?? null,
     extractionSource: row.extraction_source,
     // Defaulted rather than trusted: rows written before migration 0006 have no
     // value at all when read back from a stale local database.
@@ -182,6 +187,7 @@ export interface ExtractionResult {
   preview: string | null
   chars: number
   pages: number | null
+  totalPages?: number | null
   source: ExtractionSource
   status: ProcessingStatus
 }
@@ -191,13 +197,14 @@ export async function saveExtraction(db: D1Database, id: string, result: Extract
     db,
     `UPDATE files
         SET processing_status = ?, extracted_text_key = ?, extracted_text_preview = ?,
-            extracted_chars = ?, extracted_pages = ?, extraction_source = ?
+            extracted_chars = ?, extracted_pages = ?, total_pages = ?, extraction_source = ?
       WHERE id = ?`,
     result.status,
     result.textKey,
     result.preview,
     result.chars,
     result.pages,
+    result.totalPages ?? null,
     result.source,
     id,
   )

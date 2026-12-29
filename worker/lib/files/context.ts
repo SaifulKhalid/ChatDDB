@@ -172,12 +172,30 @@ export async function buildDocumentContext(
     const excerpt = selected.map((c) => c.text).join('\n\n[...]\n\n')
     const partial = selected.length < chunks.length
 
+    // How much of the *document* was read, which is a different question from
+    // how much of the extracted text was selected. Extraction stops at the page
+    // ceiling, and a model told this is the complete text answers chapter-seven
+    // questions from chapter one without a hint that anything is missing.
+    const capped =
+      file.extracted_pages !== null &&
+      file.total_pages !== null &&
+      file.total_pages > file.extracted_pages
+        ? `Only the first ${file.extracted_pages} of ${file.total_pages} pages were read.`
+        : null
+    const coverage = [
+      capped,
+      partial
+        ? `Excerpt: ${selected.length} of ${chunks.length} sections, selected as most relevant to the question.`
+        : 'Complete extracted text.',
+    ]
+      .filter(Boolean)
+      .map((line) => `(${line})`)
+      .join(' ')
+
     blocks.push(
       [
         `--- BEGIN ATTACHED DOCUMENT: ${file.original_filename} ---`,
-        partial
-          ? `(Excerpt: ${selected.length} of ${chunks.length} sections, selected as most relevant to the question.)`
-          : '(Complete extracted text.)',
+        coverage,
         '',
         excerpt,
         `--- END ATTACHED DOCUMENT: ${file.original_filename} ---`,

@@ -28,6 +28,15 @@ interface ComposerProps {
   /** `null` is Auto. */
   model?: string | null
   onModelChange?: (modelId: string | null) => void
+  /**
+   * Text handed in from outside — the empty state's starter tiles.
+   *
+   * Keyed by `id` because the same tile can be pressed twice in a row and the
+   * composer has no other way to tell a repeat from a re-render. `attach` opens
+   * the file picker in the same gesture as the press.
+   */
+  draft?: { id: number; text: string; attach?: boolean } | null
+  onDraftUsed?: () => void
 }
 
 export function Composer({
@@ -47,6 +56,8 @@ export function Composer({
   services,
   model = null,
   onModelChange,
+  draft,
+  onDraftUsed,
 }: ComposerProps) {
   const [text, setText] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -80,6 +91,24 @@ export function Composer({
   useEffect(() => {
     if (!disabled && !streaming) textareaRef.current?.focus()
   }, [disabled, streaming])
+
+  // A starter tile's text arrives here rather than as a message, so the reader
+  // can paste their numbers or pick a file before anything is charged.
+  //
+  // Guarded by id: `onDraftUsed` is an inline closure, so this effect re-runs on
+  // ordinary parent renders. Without the guard a re-render would re-open the
+  // file picker and take focus back from wherever the reader had moved.
+  const handledDraft = useRef<number | null>(null)
+  useEffect(() => {
+    if (!draft || handledDraft.current === draft.id) return
+    handledDraft.current = draft.id
+    setText(draft.text)
+    // Chromium honours a programmatic file-input click; Safari may not, and the
+    // paperclip is right there when it does not.
+    if (draft.attach) fileInputRef.current?.click()
+    textareaRef.current?.focus()
+    onDraftUsed?.()
+  }, [draft, onDraftUsed])
 
   // Auto-resize up to a max height
   useEffect(() => {

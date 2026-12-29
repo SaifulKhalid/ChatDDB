@@ -129,6 +129,8 @@ export interface PublicFile {
   processingStatus: 'none' | 'pending' | 'done' | 'failed'
   extractedChars: number | null
   extractedPages: number | null
+  /** Present when the extractor could count the whole document. */
+  totalPages?: number | null
   extractionSource: 'client' | 'worker' | null
   /**
    * Where the bytes came from. `'generated'` renders full-size in the transcript

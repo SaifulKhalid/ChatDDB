@@ -43,6 +43,7 @@ import { LIMITS, readJsonBody, optionalString, requireString, requireUuid, isUui
 import { batch, requireBucket } from '../db/client.ts'
 import * as activity from '../db/activity.ts'
 import * as messagesDb from '../db/messages.ts'
+import { fileTitle, sidebarTitle } from '../lib/titles.ts'
 import * as sessionsDb from '../db/sessions.ts'
 import * as filesDb from '../db/files.ts'
 import * as ratelimit from '../lib/ratelimit.ts'
@@ -504,6 +505,7 @@ export async function postChat(ctx: AuthedContext): Promise<Response> {
         `[timing] auth=${authDur.toFixed(1)}ms routing=${routingDur.toFixed(1)}ms parallel_read=${parallelDur.toFixed(1)}ms message_insert=${turn.messageInsertDur.toFixed(1)}ms upstream_ttfb=${upstreamTtfb.toFixed(1)}ms first_byte=${firstByteDur.toFixed(1)}ms`,
       )
     },
+    servedLabel,
   )
 
   return new Response(stream, {
@@ -648,6 +650,10 @@ async function prepareTurn(
       userAgent: ctx.userAgent,
     }),
   ]
+  // The sidebar name comes from what the reader typed, not from what came back.
+  const provisional = sidebarTitle(content) ?? fileTitle(files[0]?.original_filename)
+  if (provisional) statements.push(sessionsDb.claimTitleStmt(sessionId, provisional, now))
+
   if (files.length > 0) {
     statements.push(
       filesDb.attachToMessageStmt(files.map((f) => f.id), inserted.id, sessionId, ctx.user.id),
@@ -1114,10 +1120,10 @@ async function persistAssistant(
     attachmentCount: file ? 1 : 0,
   })
 
-  const title = autoTitle(session, turn, result)
-
+  // The name was claimed with the user's own first line, in the same batch as
+  // the message insert (see `prepareTurn`). Nothing renames it afterwards: a
+  // second naming rule from the reply only ever churned the sidebar.
   const statements = [inserted.stmt, sessionsDb.touchStmt(sessionId, 1, serviceName)]
-  if (title) statements.push(sessionsDb.retitleStmt(sessionId, title))
   if (file) statements.push(filesDb.attachToMessageStmt([file.id], inserted.id, sessionId, ctx.user.id))
 
   try {
@@ -1125,21 +1131,6 @@ async function persistAssistant(
   } catch (err) {
     console.error('[chatddb] failed to persist assistant turn for session %s: %s', sessionId, err)
   }
-}
-
-function autoTitle(
-  session: sessionsDb.SessionRow,
-  turn: Turn,
-  result: StreamResult,
-): string | null {
-  if (session.title_source !== 'placeholder') return null
-  if (session.message_count > 0) return null
-  if (result.error || !result.text.trim()) return null
-  if (!turn.userText.trim()) return null
-
-  const line = turn.userText.split('\n').map((l) => l.trim()).find(Boolean) ?? ''
-  const words = line.replace(/^[#\-*\d.]+\s*/, '').slice(0, 64).trim()
-  return words || 'Conversation'
 }
 
 async function persistFailure(
