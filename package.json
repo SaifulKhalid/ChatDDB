@@ -10,7 +10,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "npm run build && wrangler dev --port 8787",
-    "deploy": "npm run build && wrangler deploy",
+    "deploy": "npm run build && node scripts/check-deploy-bundle.mjs && wrangler deploy",
     "secret:wireseal": "wrangler secret put WIRESEAL_API_KEY",
     "secret:pollinations": "wrangler secret put POLLINATIONS_API_KEY",
     "secret:files": "wrangler secret put FILE_URL_SECRET",

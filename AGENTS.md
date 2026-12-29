@@ -1,0 +1,38 @@
+# AGENTS.md
+
+ChatDDB is a React SPA plus a Cloudflare Worker API, deployed as one Worker
+(`chat`, https://chat.labddb.workers.dev) with D1, R2, and Firebase auth.
+
+## Commands
+
+- `npm run build` — `tsc -b && vite build` into `dist/`.
+- `npm run dev:all` — Worker on :8787 plus Vite on :5173 (Vite proxies `/api`).
+- `npm run deploy` — build, then `scripts/check-deploy-bundle.mjs`, then `wrangler deploy`.
+- `npm run db:migrate` — apply D1 migrations before deploying schema changes.
+- Tests: `npm run test:provider`, `test:orchestration`, and the `smoke:*` suites.
+  `smoke:files` and anything needing auth assumes a running local Worker.
+
+## Model layer
+
+- `worker/catalog.ts` is the single source of truth: `PROVIDERS` (Wireseal only)
+  and `MODELS` (21 public entries, Autopilot default). No D1 reads on the chat path.
+- `publicServices()` in the same file is the *only* projection served to clients;
+  `/api/ai-services` and `/api/me` both call it. Adding a field to the catalogue
+  means adding it there, or the composer's headline picks silently disappear.
+- Keys come from `WIRESEAL_API_KEY`, `_2`, `_3`, rotated on 401/429.
+  In production they are Worker secrets, set with `npm run secret:wireseal`
+  (or `npx wrangler secret put WIRESEAL_API_KEY --name chat`).
+
+## Deploy gotchas
+
+- `VITE_FIREBASE_*` values are public identifiers, not secrets, and must exist at
+  build time. They live in `.env.local` (git-ignored) and are listed in
+  `.env.local.example`; the same values are published at
+  `https://<project>.firebaseapp.com/__/firebase/init.json`.
+  A build without them succeeds but ships a login screen that cannot sign anyone
+  in, which is why `npm run deploy` now refuses such a bundle
+  (`SKIP_AUTH_CHECK=1` opts out).
+- `wrangler deploy` replaces dashboard-set *variables* with `wrangler.jsonc`.
+  Dashboard-set *secrets* survive; prefer secrets for anything the user pastes in.
+- Non-interactive deploys need `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+  in the environment.

@@ -46,7 +46,7 @@ npm run db:migrate
 npm run deploy
 ```
 
-The deployed Worker, D1 database, and R2 bucket use the `chatddb-f5` name.
+The Worker is `chat`; its D1 database and R2 bucket keep the `chatddb-f5-` prefix.
 
 ## Guest Mode
 

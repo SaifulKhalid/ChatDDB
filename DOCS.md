@@ -2,7 +2,8 @@
 
 ## Architecture
 
-The React SPA and API deploy together as the `chatddb-f5` Cloudflare Worker.
+The React SPA and API deploy together as the `chat` Cloudflare Worker
+(`https://chat.labddb.workers.dev`).
 `/api/*` requests run in the Worker; static assets come from `dist/`. Firebase
 ID tokens are verified in the Worker. D1 stores users, sessions, messages,
 files, rate counters, and audit activity. R2 stores uploaded files, extracted text, and generated images.
@@ -97,7 +98,7 @@ Cloudflare Workers cron trigger (`triggers.crons: ["0 3 * * *"]`) runs daily at 
 | `npm run dev:all` | Vite and Worker development servers. |
 | `npm run build` | Type-check all TypeScript projects and build the SPA. |
 | `npm run lint` | Run Oxlint. |
-| `npm run deploy` | Build and deploy the `chatddb-f5` Worker. |
+| `npm run deploy` | Build and deploy the `chat` Worker. Fails if the bundle has no Firebase client config, so add `.env.local` from `.env.local.example` first (public identifiers, see below). |
 | `npm run db:migrate` | Apply remote D1 migrations. |
 | `npm run db:migrate:local` | Apply local D1 migrations. |
 | `npm run test:provider` | No-network tests for the active provider adapter. |
