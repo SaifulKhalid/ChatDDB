@@ -20,6 +20,7 @@
     "db:tables": "wrangler d1 execute chatddb-f5-db --local --command \"select name from sqlite_master where type='table' order by name\"",
     "test:provider": "node --experimental-strip-types scripts/test-provider.mjs",
     "test:orchestration": "node --experimental-strip-types scripts/test-ai-orchestration.mjs",
+    "test:users": "node --experimental-strip-types scripts/test-guest-users.mjs",
     "smoke:failover": "node --experimental-strip-types scripts/smoke-failover.mjs",
     "smoke:auth": "node scripts/smoke-auth.mjs",
     "smoke:files": "node scripts/smoke-files.mjs",

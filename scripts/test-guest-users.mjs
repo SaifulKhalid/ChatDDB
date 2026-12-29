@@ -198,6 +198,62 @@ async function main() {
     assert(aliceInDb.email === 'alice@example.com', 'alice email unchanged')
   })
 
+  await test('A new uid on a known verified email adopts that row (Firebase project change)', async () => {
+    const db = createMockD1()
+
+    // Row created while the app authenticated against the previous project.
+    const before = await upsertOnLogin(db, {
+      uid: 'previous-project-uid',
+      email: 'carol@example.com',
+      emailVerified: true,
+      isAnonymous: false,
+      name: 'Carol',
+    }, ['carol@example.com'])
+    assert(before.user.role === 'admin', 'listed email starts as admin')
+
+    // Same person, now minting tokens from the shared project: unknown uid.
+    const after = await upsertOnLogin(db, {
+      uid: 'shared-project-uid',
+      email: 'carol@example.com',
+      emailVerified: true,
+      isAnonymous: false,
+      name: 'Carol',
+    }, ['carol@example.com'])
+
+    assert(after.user.id === before.user.id, 'adopts the existing row instead of a second account')
+    assert(after.reconciledFrom?.previousUid === 'previous-project-uid', 'reports the uid it replaced')
+    assert(after.user.role === 'admin', 'role carried across the move')
+
+    const inDb = await findById(db, after.user.id)
+    assert(inDb.firebase_uid === 'shared-project-uid', 'stored uid follows the new project')
+    assert(inDb.email === 'carol@example.com', 'email unchanged')
+  })
+
+  await test('A new uid on a known but unverified email is refused, never merged', async () => {
+    const db = createMockD1()
+    await upsertOnLogin(db, {
+      uid: 'uid-a',
+      email: 'dave@example.com',
+      emailVerified: true,
+      isAnonymous: false,
+    }, [])
+
+    let error
+    try {
+      await upsertOnLogin(db, {
+        uid: 'uid-b',
+        email: 'dave@example.com',
+        emailVerified: false,
+        isAnonymous: false,
+      }, [])
+    } catch (err) {
+      error = err
+    }
+
+    assert(error?.type === 'email_already_registered', 'refused with email_already_registered')
+    assert(await findByFirebaseUid(db, 'uid-b') === null, 'no row created for the refused uid')
+  })
+
   await test('Upgrading guest: linkWithPopup keeps same uid, updates email/name, sets is_guest=0', async () => {
     const db = createMockD1()
     const guestUid = 'shared-uid-1'
