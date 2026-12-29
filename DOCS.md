@@ -2,8 +2,8 @@
 
 ## Architecture
 
-The React SPA and API deploy together as the `chat` Cloudflare Worker
-(`https://chat.labddb.workers.dev`).
+The React SPA and API deploy together as the `chat` Cloudflare Worker, served
+at `https://chat.labddb.tech` (`https://chat.labddb.workers.dev` still answers).
 `/api/*` requests run in the Worker; static assets come from `dist/`. Firebase
 ID tokens are verified in the Worker. D1 stores users, sessions, messages,
 files, rate counters, and audit activity. R2 stores uploaded files, extracted text, and generated images.
@@ -30,6 +30,26 @@ Text requests use a streamlined, zero-D1 static catalogue routing path:
 `GET /api/ai-services` and `GET /api/models` are served directly from the static
 catalogue with `Cache-Control: public, max-age=300` (zero D1 queries). Admin health
 is monitored via `GET /api/admin/provider-health`.
+
+## Custom domain
+
+`chat.labddb.tech` reaches this Worker through the zone route
+`chat.labddb.tech/*` on `labddb.tech`, bound to the `chat` script. The route is
+attached in the dashboard, not in `wrangler.jsonc`: the deploy token can read
+`/zones/{zone}/workers/routes` but gets 403 on writes, so a `routes` entry makes
+`wrangler deploy` fail at the trigger step. Dashboard routes bound to a script
+survive `wrangler deploy`, because wrangler only touches routes when the config
+declares them. If route scope is ever added to the token, move the pattern into
+`wrangler.jsonc` and rebuild the route there.
+
+Two hostnames serve the same origin set, so guest sessions started on one are
+invisible to the other — both are stored per browser origin.
+
+Google sign-in is gated by Firebase, not by Cloudflare: the hostname must be
+listed under Firebase console → Authentication → Settings → Authorized domains
+(defaults are `<project>.firebaseapp.com`, `<project>.web.app`, and
+`localhost`). Guest sign-in needs no entry, so a missing hostname shows up as
+"Continue with Google" failing while the rest of the app works.
 
 ## Configuration
 

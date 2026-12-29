@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ChatDDB is a React SPA plus a Cloudflare Worker API, deployed as one Worker
-(`chat`, https://chat.labddb.workers.dev) with D1, R2, and Firebase auth.
+(`chat`) at https://chat.labddb.tech with D1, R2, and Firebase auth.
 
 ## Commands
 
@@ -34,5 +34,12 @@ ChatDDB is a React SPA plus a Cloudflare Worker API, deployed as one Worker
   (`SKIP_AUTH_CHECK=1` opts out).
 - `wrangler deploy` replaces dashboard-set *variables* with `wrangler.jsonc`.
   Dashboard-set *secrets* survive; prefer secrets for anything the user pastes in.
+- The `chat.labddb.tech/*` zone route is bound to `chat` in the dashboard. Do not
+  add `routes` to `wrangler.jsonc`: this token is 403 on route writes, so the
+  deploy fails at the trigger step. Dashboard routes survive deploys that omit
+  `routes`.
+- Google sign-in requires the hostname in Firebase Auth authorized domains
+  (console → Authentication → Settings). Guest sign-in does not, which is why a
+  new domain can look fine and still refuse Google.
 - Non-interactive deploys need `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
   in the environment.

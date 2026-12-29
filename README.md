@@ -4,6 +4,9 @@ ChatDDB is a React chat application deployed with a Cloudflare Worker. It uses
 Firebase authentication, D1 for conversations and audit data, R2 for files, and
 Cloudflare Workers AI with Pollinations fallback for image generation.
 
+It is live at https://chat.labddb.tech, with https://chat.labddb.workers.dev as
+the same deployment's `workers.dev` address.
+
 Text generation runs through a single upstream with a multi-model catalogue:
 
 ```text
