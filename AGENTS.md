@@ -38,8 +38,13 @@ ChatDDB is a React SPA plus a Cloudflare Worker API, deployed as one Worker
   add `routes` to `wrangler.jsonc`: this token is 403 on route writes, so the
   deploy fails at the trigger step. Dashboard routes survive deploys that omit
   `routes`.
-- Google sign-in requires the hostname in Firebase Auth authorized domains
-  (console → Authentication → Settings). Guest sign-in does not, which is why a
-  new domain can look fine and still refuse Google.
+- Auth is the shared `labddb-pro` Firebase project for every LabDDB product, so
+  uids match across subdomains. `FIREBASE_PROJECT_ID` in `wrangler.jsonc` and
+  `VITE_FIREBASE_*` in `.env.local` must name the same project; a mismatch 401s
+  every request. Public web config: `https://dev.labddb.tech/src/firebase-config.js`.
+- Google sign-in requires the hostname in that project's authorized domains
+  (console → Authentication → Settings). `chat.labddb.tech` is listed. Guest
+  sign-in needs no entry, which is why a new domain can look fine and still
+  refuse Google.
 - Non-interactive deploys need `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
   in the environment.

@@ -48,8 +48,35 @@ invisible to the other — both are stored per browser origin.
 Google sign-in is gated by Firebase, not by Cloudflare: the hostname must be
 listed under Firebase console → Authentication → Settings → Authorized domains
 (defaults are `<project>.firebaseapp.com`, `<project>.web.app`, and
-`localhost`). Guest sign-in needs no entry, so a missing hostname shows up as
-"Continue with Google" failing while the rest of the app works.
+`localhost`). `chat.labddb.tech` is already authorized in `labddb-pro`, verified
+by the popup reaching Google's account chooser. Guest sign-in needs no entry, so
+a new subdomain that is not listed shows up as "Continue with Google" failing
+while the rest of the app works.
+
+## Firebase
+
+Every LabDDB product authenticates against the one shared project, `labddb-pro`.
+That is the rule behind cross-product accounts: the same Google user is the same
+`uid` on `chat.labddb.tech`, `dev.labddb.tech`, and the rest, so a token minted
+for one is valid at the others.
+
+Two places must name the same project:
+
+| Where | Key | What breaks on mismatch |
+| --- | --- | --- |
+| `wrangler.jsonc` vars | `FIREBASE_PROJECT_ID` | Every API call 401s: the Worker verifies `aud` against this id. |
+| `.env.local` at build time | `VITE_FIREBASE_*` | The client signs into the wrong project, so its tokens fail verification. |
+
+The web identifiers are public and appear in the bundle by design; the canonical
+copy is `https://dev.labddb.tech/src/firebase-config.js`. `lddb-712e2` was a
+temporary demo project and is no longer referenced — anything still pointing at
+it verifies tokens that `labddb-pro` users never minted.
+
+Switching projects does not orphan accounts: `worker/db/users.ts` relinks by
+verified email when it sees an unknown `uid` next to a known address, so history
+and role survive the move. Guests are the exception — anonymous uids are
+per-project, so old guest rows stay behind unused and are removed by the daily
+retention cron.
 
 ## Configuration
 
